@@ -390,9 +390,10 @@ def test_dispatch_ic_corrective_retry_recovers():
     org, leader, head, mgr, ic = _org()
     inner = StubBackend()
     _decomposition_scripts(inner)
-    # Option A (pod ABORTS): the manager+ic pod's member speak is a bare call
-    # that propagates out of run_pod and is contained by _run_contained_pod.
-    # ic1's first failure is that pod speak (aborting the pod); its second
+    # Fix 2: the manager+ic pod's member speak is now contained INSIDE run_pod
+    # (not propagated out of it), so the pod does NOT abort — ic1 speaks in
+    # BOTH deliberation rounds (the clarification pod runs 2 rounds). ic1's
+    # first TWO failures are those two pod speaks (contained); its THIRD
     # failure is the work invoke (first try). The corrective retry (nudge)
     # then succeeds, consuming work_output at index 0 — the script is just
     # [work_output] (the failed invokes consume no entries).
@@ -400,10 +401,10 @@ def test_dispatch_ic_corrective_retry_recovers():
         {"summary": "extractor done",
          "work_path": "departments/analytics/pipelines/extractor.md"},
     ])
-    # ic1 fails TWICE: its first invoke (the pod speak, aborting the pod) and
-    # its second invoke (the work, first try) — the corrective retry (nudge)
-    # then succeeds.
-    backend = _FlakyBackend(inner, fail_roles={"ic1"}, fail_times=2)
+    # ic1 fails THREE times: its first two invokes (the two pod speaks,
+    # contained) and its third invoke (the work, first try) — the corrective
+    # retry (nudge) then succeeds.
+    backend = _FlakyBackend(inner, fail_roles={"ic1"}, fail_times=3)
     mission = {"purpose": "a data pipeline", "success_criteria": ["works"],
                "scope": ["ETL"]}
     reports = dispatch(backend, org, leader, mission)

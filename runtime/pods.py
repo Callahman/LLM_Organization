@@ -81,6 +81,16 @@ class Pod:
     # then the initiator returns a result) and is recorded in the transcript /
     # decision artifact. "execution" is the default (the existing A/B/C pods).
     kind: str = "execution"
+    # Fix 2: set to True when the pod **contained** an invoke failure (a
+    # member's speak, or the starter's agenda/close, failed and was contained —
+    # the pod completed with a safe fallback, not a crash). The failure is
+    # contained INSIDE `run_pod` (not propagated), so the caller's try/except
+    # no longer sees it; the caller (e.g. `_allot_team_caps`, `_run_contained_pod`)
+    # checks this flag to log the failure visibly (a `pod_failed` /
+    # `headcount_pod_failed` org event). `failure_reason` carries the first
+    # contained failure's description.
+    had_failure: bool = False
+    failure_reason: str = ""
 
 
 # the **default capped round count per pod kind**. Every pod runs for
@@ -391,6 +401,10 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
                              reasoning=originator_level, phase=phase)
     except Exception as e:
         pod.agenda = ""
+        # Fix 2: surface the contained failure to the caller (it is not
+        # propagated out of run_pod, so the caller checks this flag).
+        pod.had_failure = True
+        pod.failure_reason = f"agenda invoke failed: {type(e).__name__}: {e}"
         pod.transcript.append({
             "kind": "invoke_failed", "role": pod.starter.id,
             "summary": f"agenda invoke failed: {type(e).__name__}: {e}",
@@ -427,6 +441,13 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
                                               budget_tokens=budget_tokens),
                                      reasoning=member_level, phase=phase)
             except Exception as e:
+                # Fix 2: surface the contained failure to the caller (it is not
+                # propagated out of run_pod, so the caller checks this flag).
+                # Preserve the first contained failure's description.
+                pod.had_failure = True
+                if not pod.failure_reason:
+                    pod.failure_reason = (
+                        f"speak invoke failed: {type(e).__name__}: {e}")
                 pod.transcript.append({
                     "kind": "invoke_failed", "role": member.id, "round": round,
                     "summary": f"speak invoke failed: {type(e).__name__}: {e}",
@@ -463,6 +484,12 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
         pod.rationale = f"close failed: {type(e).__name__}: {e}"
         pod.open_items = []
         pod.closed_reason = f"close failed: {type(e).__name__}"
+        # Fix 2: surface the contained failure to the caller (it is not
+        # propagated out of run_pod, so the caller checks this flag). Preserve
+        # the first contained failure's description.
+        pod.had_failure = True
+        if not pod.failure_reason:
+            pod.failure_reason = f"close invoke failed: {type(e).__name__}: {e}"
         pod.transcript.append({
             "kind": "invoke_failed", "role": pod.starter.id,
             "decision": pod.decision, "rationale": pod.rationale,

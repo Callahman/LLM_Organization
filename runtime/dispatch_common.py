@@ -144,6 +144,18 @@ def _run_contained_pod(backend: LLMBackend, org: OrgState, pod: Pod,
             "pod_failed", pod.starter.id, None,
             {"pod": pod.id, "kind": pod.kind, "error": str(e)},
         )
+    else:
+        # Fix 2: an invoke failure is now contained INSIDE run_pod (not
+        # propagated out of it), so the except branch above no longer sees it.
+        # Log the contained failure here (from the pod's flag) so the
+        # containment is visible — a visible org event; the pod's decision stays
+        # empty (the phase continues).
+        if pod.had_failure:
+            org.log_event(
+                "pod_failed", pod.starter.id, None,
+                {"pod": pod.id, "kind": pod.kind,
+                 "error": pod.failure_reason},
+            )
 
 
 def safe_form_pod(

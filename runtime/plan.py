@@ -153,6 +153,15 @@ def _allot_team_caps(org: OrgState, backend, head: Role,
             # allotment stands (the head has final say).
             org.log_event("headcount_pod_failed", head.id, None,
                           {"error": str(e)})
+        else:
+            # Fix 2: an invoke failure is now contained INSIDE run_pod (not
+            # propagated out of it), so the except branch above no longer sees
+            # it. Log the contained failure here (from the pod's flag) so the
+            # containment is visible — a visible org event; the head's
+            # allotment stands (the head has final say).
+            if pod.had_failure:
+                org.log_event("headcount_pod_failed", head.id, None,
+                              {"error": pod.failure_reason})
     # 3. Store on the org (the head's caps are the final — the head has final
     # say).
     for team, cap in caps.items():

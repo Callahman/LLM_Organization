@@ -12,6 +12,7 @@ __pycache__/
 .test_basetemp/
 .tmp/
 pytest-cache-files-*/
+pytest_basetemp_*/
 .mypy_cache/
 
 # generated state (audit trail, archives, runtime artifacts) — ignore the

@@ -495,7 +495,12 @@ function renderMonitor() {
   pane.innerHTML = '';
   const head = document.createElement('div');
   head.className = 'pod-head';
-  head.textContent = 'pod ' + p.id;
+  // B ("moving vs stuck"): "pod {id} — updated Xs ago" (a long-stale active
+  // pod is visibly stuck). The age is computed from the pod's `updated_age`
+  // field (seconds since the transcript last changed).
+  const podAge = Math.round(p.updated_age || 0);
+  head.textContent = 'pod ' + p.id + ' — updated ' + podAge + 's ago'
+    + (podAge > 60 ? ' (stale)' : '');
   pane.appendChild(head);
   for (const e of p.entries) {
     const div = document.createElement('div');
@@ -858,6 +863,34 @@ function renderOrgFlowPanel() {
     const cls = ph < current ? 'done' : (ph === current ? 'current' : 'todo');
     return '<span class="org-step org-step-' + cls + '">' + ph + '</span>';
   }).join('<span class="org-step-sep">→</span>');
+  // B ("moving vs stuck"): "phase N for Xs" (seconds since the current phase
+  // started) + "last invocation Xs ago" (a stale phase is visibly stuck). The
+  // phase-age line sits right under the stepper so the user sees at a glance
+  // whether the phase is moving or stuck.
+  const phaseElapsed = Math.round(flow.current_phase_elapsed || 0);
+  const invAge = Math.round(flow.last_invocation_age || 0);
+  const phaseAgeLine =
+    '<div class="org-phase-age">' +
+    '<span class="org-phase-elapsed">phase ' + current + ' for ' +
+    phaseElapsed + 's</span>' +
+    '<span class="org-inv-age' + (invAge > 60 ? ' stale' : '') +
+    '">last invocation ' + invAge + 's ago</span>' +
+    '</div>';
+  // D ("in-progress iteration values"): the partial phase durations for the
+  // current cycle (the phases that have started but not finished). The cycle
+  // is slow, so the partial durations are the most useful signal — show them
+  // as a compact line (e.g. "in-progress: p1 12s · p2 45s · p3 8s (running)").
+  const durations = flow.phase_durations || {};
+  const durParts = Object.keys(durations)
+    .map(Number).sort((a, b) => a - b)
+    .map((ph) => {
+      const s = Math.round(durations[ph]);
+      return 'p' + ph + ' ' + s + 's' + (ph === current ? ' (running)' : '');
+    });
+  const inProgressLine = durParts.length
+    ? '<div class="org-in-progress">in-progress: ' +
+      durParts.join(' · ') + '</div>'
+    : '';
   // The active roles in the current phase (with their task from the agenda).
   const roles = flow.active_roles || [];
   const roleRows = roles.length
@@ -884,6 +917,8 @@ function renderOrgFlowPanel() {
     '</div>').join('');
   el.innerHTML =
     '<div class="org-stepper">' + steps + '</div>' +
+    phaseAgeLine +
+    inProgressLine +
     '<div class="org-cycle">cycle ' + cycle + ' · phase ' + current + '</div>' +
     (cycleRows ? '<div class="org-cycle-history">' + cycleRows + '</div>' : '') +
     '<div class="org-roles">' + roleRows + '</div>';
