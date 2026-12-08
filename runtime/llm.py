@@ -19,6 +19,8 @@ from enum import Enum
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from runtime.context import RoleMemory, assemble_prompt
+from runtime.atomic import atomic_write_json
+from runtime import paths
 
 
 class Reasoning(Enum):
@@ -280,6 +282,9 @@ class MemoryBackend(LLMBackend):
         role ids), the role memories are **pruned** to only those ids before
         saving — stale (fired) roles' memories are dropped, so the memory dir
         does not grow without bound across runs."""
+        # Anchor at call time (runtime/paths.py) so a caller that omits the
+        # directory writes into the repo, never into the process cwd.
+        directory = paths.anchored(directory)
         if active_role_ids is not None:
             active = set(active_role_ids)
             # Only prune if the active set is non-empty (an empty org state
@@ -293,10 +298,11 @@ class MemoryBackend(LLMBackend):
         saved = 0
         for role_id, memory in self.role_memories.items():
             path = os.path.join(directory, f"{role_id}.json")
-            tmp = os.path.join(directory, f"{role_id}.json.tmp")
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(memory.to_dict(), f, ensure_ascii=False, indent=2)
-            os.replace(tmp, path)
+            # Atomic (tmp + os.replace), falling back to a direct write if the
+            # DSH sandbox denies the rename (a denied rename must not take down
+            # the run — the memory is still persisted).
+            atomic_write_json(path, memory.to_dict(),
+                              ensure_ascii=False, indent=2)
             saved += 1
         return saved
 
@@ -305,6 +311,7 @@ class MemoryBackend(LLMBackend):
         A role that already has in-memory entries keeps them; the persisted
         history is prepended (oldest first) so the role remembers prior runs
         plus the current run. Returns the number of roles loaded."""
+        directory = paths.anchored(directory)
         if not os.path.isdir(directory):
             return 0
         loaded = 0

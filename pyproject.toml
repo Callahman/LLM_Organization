@@ -1,0 +1,21 @@
+# Static-analysis config recorded in AUDIT_PLAN.md Story 4.2 (Epic 4.2 follow-up).
+# The audit itself was behavior-preserving and intentionally did NOT add tooling;
+# this file is the recorded follow-up. Conservative on purpose: ruff runs the
+# pyflakes "F" family only (real bugs — unused imports/variables, undefined
+# names), no style rules, so `ruff check` never reformats existing code.
+
+[tool.ruff]
+line-length = 100          # repo style is ~79-88; 100 avoids churning existing code
+target-version = "py311"
+
+[tool.ruff.lint]
+# Conservative: pyflakes only — F401 unused imports, F841 unused variables,
+# F821 undefined names, and the rest of the F family. No style rules, so the
+# existing code is not reformatted by `ruff check`.
+select = ["F"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+# Scoped to the stdlib-only core + the LLM backend (the in-scope tree).
+files = ["runtime", "org", "roles", "prompts", "observability"]

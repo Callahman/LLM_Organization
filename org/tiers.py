@@ -5,7 +5,8 @@ exposes the attributes of a `roles.base.Role` (architype, department, team,
 reports_to). That keeps the invariants testable in isolation and reusable by
 the runtime.
 
-Worked examples encoded here (Organization_Outline.md §2.4, §2.8):
+Worked examples encoded here (originally specified in `Organization_Outline.md`
+§2.4 and §2.8, removed in commit 9cc0ac8 — this module is now the authority):
 
 - an IC (tier 3) may pod with managers (tier 2) and other ICs (tier 3) — but
   NOT a department head (tier 1), which would be a 2-tier spread;

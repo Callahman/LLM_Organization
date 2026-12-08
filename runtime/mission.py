@@ -26,6 +26,7 @@ from runtime.intake import IntakeResult
 from runtime.llm import LLMBackend
 from runtime.guard import guarded_call
 from runtime.complexity import classify_complexity
+from runtime import paths
 
 
 @dataclass
@@ -222,6 +223,10 @@ def run_mission(
     mission (v1 -> v2 -> ...) and the draft is seeded from the current mission
     (`current_mission`) so the Leader revises it rather than starting fresh.
     """
+    # Anchor the path/dir defaults at call time (runtime/paths.py) so a caller
+    # that omits them writes into the repo, never into the process cwd.
+    mission_path = paths.anchored(mission_path)
+    history_dir = paths.anchored(history_dir)
     edits: List[Dict[str, Any]] = []
     attempts = 0
     approved = False

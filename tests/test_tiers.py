@@ -1,7 +1,8 @@
 """Unit tests for `org/tiers.py` — the visibility/communication/pod invariants
 ( Definition of Done).
 
-Worked examples (Organization_Outline.md §2.4, §2.8):
+Worked examples (originally specified in `Organization_Outline.md` §2.4 and
+§2.8, removed in commit 9cc0ac8 — `org/tiers.py` is now the authority):
 - a role can only read its team's department directory;
 - department heads and the leader cannot read any code;
 - an IC cannot pod with a department head (2-tier spread);

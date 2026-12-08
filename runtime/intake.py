@@ -23,6 +23,7 @@ from runtime.llm import LLMBackend
 from runtime.complexity import classify_complexity
 from runtime.coerce import as_float, as_str_list
 from runtime.guard import guarded_call
+from runtime import paths
 
 
 @dataclass
@@ -206,6 +207,11 @@ def run_intake(
     the goal is already stated, so the Leader clarifies from it without
     re-asking the goal.
     """
+    # Anchor the dir defaults at call time (runtime/paths.py) so a caller that
+    # omits them writes into the repo, never into the process cwd.
+    history_dir = paths.anchored(history_dir)
+    mission_path = paths.anchored(mission_path)
+    state_dir = paths.anchored(state_dir)
     transcript: List[Dict[str, Any]] = []
     assumptions: List[str] = []
     confidence = 0.0

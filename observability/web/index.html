@@ -13,81 +13,96 @@
   <span id="staleness" class="staleness"></span>
 </header>
 <main>
-  <div class="card">
-    <h2>Agents over time (by department)</h2>
-    <div id="headcount-chips" class="headcount-chips"></div>
-    <canvas id="chart-agents"></canvas>
-  </div>
-  <div class="card">
-    <h2>Roles by hierarchy level (Leader/Head/Manager/IC)</h2>
-    <div id="level-chips" class="headcount-chips"></div>
-    <canvas id="chart-levels"></canvas>
-    <div id="role-roster" class="role-roster"></div>
-  </div>
-  <div class="card">
-    <h2>Org flow (phase 1–8)</h2>
-    <p class="chart-caption">The organization's 8-phase flow, the current phase
-      (from the latest invocation), the current cycle, and the active roles in
-      the current phase (their task is the pod agenda / decomposition
-      objective).</p>
-    <div id="org-flow" class="org-flow">no phase activity yet</div>
-  </div>
-  <div class="card">
-    <h2>Code volume over time (lines by file type)</h2>
-    <p class="chart-caption">Total lines of code written by the roles (all role
-      code incl. policies, under <code>departments/</code>), cumulative by file
-      type.</p>
-    <canvas id="chart-edits"></canvas>
-  </div>
-  <div class="card">
-    <h2>Tool calls over time (outcome + caller)</h2>
-    <p class="chart-caption">File writes: see the code-volume chart (the model
-      has a single <code>submit_output</code> tool).</p>
-    <canvas id="chart-tools"></canvas>
-  </div>
-  <div class="card">
-    <h2>Cycle duration per iteration</h2>
-    <canvas id="chart-cycles"></canvas>
-  </div>
-  <div class="card">
-    <h2>Error mix over time</h2>
-    <p class="chart-caption">timeout · truncation · parse · transport · other
-      (from tool-call <code>error_type</code>).</p>
-    <canvas id="chart-errors"></canvas>
-  </div>
-  <div class="card">
-    <h2>Efficiency panel (per-role / per-department invoke time)</h2>
-    <p class="chart-caption">Cumulative wall-clock time each role and
-      department has spent in backend invokes (the Leader is invoked with this
-      panel in Phase 4 and can act on an inefficient role or department).</p>
-    <div id="efficiency-panel" class="efficiency-panel">no efficiency data yet</div>
-  </div>
-  <div class="card">
-    <h2>Efficiency — per-iteration loop metrics</h2>
-    <p class="chart-caption">Wall-clock (local compute) per Phase 3-6 loop
-      iteration: T_total, per-phase time, peak headcount (H_peak), role-minutes
-      (C), roles spun up (N_created), M_satisfaction, and the efficiency score
-      E (M_satisfaction / (0.5·(T_total/T_ref) + 0.5·(C/C_ref)), running-average
-      refs over the last 3 iterations). When E is below EFFICIENCY_FLOOR, the
-      Leader must take a visible efficiency action.</p>
-    <div id="loop-metrics-panel" class="efficiency-panel">no loop metrics yet</div>
-  </div>
-  <div class="card">
-    <h2>Active pod — live transcript (most recent)</h2>
-    <div id="active-pod" class="pod-live">no active pod</div>
-  </div>
-  <div class="card">
-    <h2>Historical pods (last 10)</h2>
-    <ul id="pod-list" class="pod-list"></ul>
-  </div>
-  <div class="card">
-    <h2>Halt events (Safety / Morality)</h2>
-    <ul id="halt-list" class="pod-list"></ul>
-  </div>
-  <div class="card model-stream-card">
-    <h2>Model stream — last model call (current + previous)</h2>
-    <div id="model-stream" class="model-stream">no model activity</div>
-  </div>
+  <!-- Now: the active/current views. The user does not need 500-point
+       granularity; a slower org produces far fewer records, so focus on what
+       is happening RIGHT NOW (the model stream, the active pod, the current
+       phase). -->
+  <section class="now-section">
+    <h2 class="section-title">Now</h2>
+    <div class="card model-stream-card">
+      <h2>Model stream — last model call (current + previous)</h2>
+      <div id="model-stream" class="model-stream">no model activity</div>
+    </div>
+    <div class="card">
+      <h2>Active pod — live transcript (most recent)</h2>
+      <div id="active-pod" class="pod-live">no active pod</div>
+    </div>
+    <div class="card">
+      <h2>Org flow (phase 1–8)</h2>
+      <p class="chart-caption">The organization's 8-phase flow, the current phase
+        (from the latest invocation), the current cycle, and the active roles in
+        the current phase (their task is the pod agenda / decomposition
+        objective). "phase N for Xs" + "last invocation Xs ago" show whether the
+        phase is moving or stuck.</p>
+      <div id="org-flow" class="org-flow">no phase activity yet</div>
+    </div>
+  </section>
+  <!-- Trends: the iteration-wide views (collapsible — the user can expand
+       them when they want the longer-term picture). -->
+  <section class="trends-section">
+    <details class="trends-details">
+      <summary class="section-title">Trends</summary>
+      <div class="card">
+        <h2>Agents over time (by department)</h2>
+        <div id="headcount-chips" class="headcount-chips"></div>
+        <canvas id="chart-agents"></canvas>
+      </div>
+      <div class="card">
+        <h2>Roles by hierarchy level (Leader/Head/Manager/IC)</h2>
+        <div id="level-chips" class="headcount-chips"></div>
+        <canvas id="chart-levels"></canvas>
+        <div id="role-roster" class="role-roster"></div>
+      </div>
+      <div class="card">
+        <h2>Code volume over time (lines by file type)</h2>
+        <p class="chart-caption">Total lines of code written by the roles (all role
+          code incl. policies, under <code>departments/</code>), cumulative by file
+          type.</p>
+        <canvas id="chart-edits"></canvas>
+      </div>
+      <div class="card">
+        <h2>Tool calls over time (outcome + caller)</h2>
+        <p class="chart-caption">File writes: see the code-volume chart (the model
+          has a single <code>submit_output</code> tool).</p>
+        <canvas id="chart-tools"></canvas>
+      </div>
+      <div class="card">
+        <h2>Cycle duration per iteration</h2>
+        <canvas id="chart-cycles"></canvas>
+      </div>
+      <div class="card">
+        <h2>Error mix over time</h2>
+        <p class="chart-caption">timeout · truncation · parse · transport · other
+          (from tool-call <code>error_type</code>).</p>
+        <canvas id="chart-errors"></canvas>
+      </div>
+      <div class="card">
+        <h2>Efficiency panel (per-role / per-department invoke time)</h2>
+        <p class="chart-caption">Cumulative wall-clock time each role and
+          department has spent in backend invokes (the Leader is invoked with this
+          panel in Phase 4 and can act on an inefficient role or department).</p>
+        <div id="efficiency-panel" class="efficiency-panel">no efficiency data yet</div>
+      </div>
+      <div class="card">
+        <h2>Efficiency — per-iteration loop metrics</h2>
+        <p class="chart-caption">Wall-clock (local compute) per Phase 3-6 loop
+          iteration: T_total, per-phase time, peak headcount (H_peak), role-minutes
+          (C), roles spun up (N_created), M_satisfaction, and the efficiency score
+          E (M_satisfaction / (0.5·(T_total/T_ref) + 0.5·(C/C_ref)), running-average
+          refs over the last 3 iterations). When E is below EFFICIENCY_FLOOR, the
+          Leader must take a visible efficiency action.</p>
+        <div id="loop-metrics-panel" class="efficiency-panel">no loop metrics yet</div>
+      </div>
+      <div class="card">
+        <h2>Historical pods (last 10)</h2>
+        <ul id="pod-list" class="pod-list"></ul>
+      </div>
+      <div class="card">
+        <h2>Halt events (Safety / Morality)</h2>
+        <ul id="halt-list" class="pod-list"></ul>
+      </div>
+    </details>
+  </section>
 </main>
 <script src="/web/app.js"></script>
 </body>

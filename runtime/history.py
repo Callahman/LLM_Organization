@@ -8,6 +8,12 @@
 - **Cross-team-read log**: who read what, why (the duplication-check reads).
 - **Halt-event log**: Safety/Morality halts.
 - **Evaluation reports**: Phase 8 self-improving loop output.
+
+Not everything that lands in `history/` goes through this module:
+`org_model.py::OrgState.log_event` writes `history/org_events.jsonl` **directly**
+(bypassing `HistoryStore`, so it is not rotation-managed), and `intake.py`,
+`mission.py`, and `timing.py` likewise append their own `.jsonl` files. The full
+ownership table is in `runtime/README.md` ("State-file ownership").
 """
 
 from __future__ import annotations
@@ -17,6 +23,9 @@ import os
 import threading
 import time
 from typing import Any, Dict, List, Optional
+
+from runtime.atomic import safe_rename
+from runtime import paths
 
 
 # The role-hierarchy level derived from the architype (Leader/Head/Manager/IC)
@@ -59,6 +68,10 @@ class HistoryStore:
         archive_cap_mb: int = 1024,
         max_log_bytes: int = 5 * 1024 * 1024,
     ):
+        # Anchor at construction (call time, not import time) so the fixture's
+        # PROJECT_ROOT repoint applies (runtime/paths.py).
+        history_dir = paths.anchored(history_dir)
+        archives_dir = paths.anchored(archives_dir)
         self.history_dir = history_dir
         self.archives_dir = archives_dir
         self.window_sessions = window_sessions
@@ -95,7 +108,10 @@ class HistoryStore:
         n = 1
         while os.path.exists(f"{base}.{n}{ext}"):
             n += 1
-        os.replace(path, f"{base}.{n}{ext}")
+        # os.replace, falling back to copy+remove if the DSH sandbox denies the
+        # rename (rotation is maintenance — a denied rename must not crash the
+        # append path).
+        safe_rename(path, f"{base}.{n}{ext}")
 
     # --- invocation (reasoning) log ----------------------------------------
 
@@ -187,19 +203,22 @@ class HistoryStore:
 
     def log_stream(self, stream_id: str, role_id: str, model: str,
                    kind: str, text: str, label: str = "",
-                   reasoning: str = "") -> str:
+                   reasoning: str = "", max_chars: int = 200) -> str:
         """Record one chunk of a model call's streamed output
         (``history/stream.jsonl``) — ``{ts, stream_id, role, model, kind,
         text, label, reasoning}``; ``kind`` is ``thinking`` / ``content`` /
         ``tool_call``. ``label`` is the role's full label (id · sub_architype
         · (personality) · department); ``reasoning`` is the level actually
         used (HIGH/MEDIUM/LOW). The source for the dashboard's live "model
-        stream" window (short-term)."""
+        stream" window (short-term). The per-chunk ``text`` is capped at
+        ``max_chars``: the dashboard accumulates chunks per kind, so capping
+        the chunk text keeps the live window useful while bounding the file
+        (the 91-minute run's uncapped per-chunk log was ~23MB)."""
         return self._append(
             "stream.jsonl",
             {"ts": time.time(), "stream_id": stream_id, "role": role_id,
-             "model": model, "kind": kind, "text": text, "label": label,
-             "reasoning": reasoning},
+             "model": model, "kind": kind, "text": text[:max_chars],
+             "label": label, "reasoning": reasoning},
         )
 
     def log_cycle(self, phase: int, cycle: int, started: float,
@@ -287,7 +306,10 @@ class HistoryStore:
             old = files[moved]
             src = os.path.join(self.history_dir, old)
             dst = os.path.join(self.archives_dir, old)
-            os.replace(src, dst)
+            # os.replace, falling back to copy+remove if the DSH sandbox denies
+            # the rename (the archive window is maintenance — a denied rename
+            # must not crash the end-of-run maintain()).
+            safe_rename(src, dst)
             moved += 1
         return moved
 

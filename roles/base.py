@@ -83,7 +83,8 @@ class Role:
     reports_to: Optional[str] = None
     direct_reports: List[str] = field(default_factory=list)
     status: str = "active"
-    is_required: bool = False  # True for required departments (HR/Safety/Morality)
+    is_required: bool = False  # True for the required **governance** department
+                               # (runtime/org.py::REQUIRED_DEPARTMENTS)
 
     def __post_init__(self) -> None:
         if self.architype not in ARCHITYPES:

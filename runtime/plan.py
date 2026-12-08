@@ -23,14 +23,16 @@ The shared helpers live in ``runtime/dispatch_common.py``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from roles.base import Role
-from runtime.org import OrgState, run_leader_replacement_vote, _invoke_contained
+from runtime.org import OrgState, run_leader_replacement_vote
 from runtime.llm import LLMBackend
 from runtime.complexity import classify_complexity
 from runtime.history import HistoryStore
 from runtime.timing import TimingTracker
+from runtime.checkpoint import WorkItemTracker
+from runtime import paths
 from runtime.pods import (
     SoloTracker,
     form_pod,
@@ -43,12 +45,14 @@ from runtime.dispatch_common import (
     _efficiency_panel_text,
     _head_ctx,
     _decomposition_list,
+    _invoke_decomposition,
     _ensure_role,
     _fire_role,
     _process_efficiency,
     run_automation,
     _run_contained_pod,
     generate_head_policies,
+    safe_form_pod,
 )
 
 
@@ -73,89 +77,47 @@ class PlanResult:
     departments: List[Dict[str, Any]] = field(default_factory=list)
 
 
-# ---: the headcount cap chain (Phase 4 — the head allots teams) ---
-
-def _allot_team_caps_ctx(head: Role, teams: List[str], dept_cap: int,
-                         team_cap_default: Optional[float] = None) -> str:
-    """The context for the head's team-cap allotment (Phase 4)."""
-    default_hint = ""
-    if team_cap_default is not None:
-        default_hint = (
-            f" The default team cap is {team_cap_default:.0%} of the "
-            f"department cap (a resourcing hint — adjust per team as needed)."
-        )
-    return (
-        f"ORG {head.id}: Phase 4 — allot the team headcount caps for your "
-        f"department. The department cap is {dept_cap}. Allot a cap to each "
-        f"team; the sum of the team caps must be ≤ {dept_cap}."
-        f"{default_hint} Teams: "
-        f"{', '.join(teams) or '(none)'}. Return `team_caps` as a "
-        f"{{team: cap}} mapping."
-    )
-
-
-def _parse_team_caps(out: Dict[str, Any], teams: List[str],
-                     dept_cap: int) -> Dict[str, int]:
-    """Parse the head's `team_caps` output into a {team: cap} mapping,
-    clamping so the sum is ≤ the department cap (a visible note if clamped —
-    never silent)."""
-    raw = out.get("team_caps")
-    caps: Dict[str, int] = {}
-    if isinstance(raw, dict):
-        for team in teams:
-            val = raw.get(team)
-            if isinstance(val, (int, float)) and val > 0:
-                caps[team] = int(val)
-    s = sum(caps.values())
-    if s > dept_cap and caps:
-        scale = dept_cap / s
-        caps = {t: max(1, int(c * scale)) for t, c in caps.items()}
-    return caps
-
+# ---: the headcount cap chain (Phase 4 — the team caps, finalized by Pod B) ---
+# (The head's own LLM allotment of the team caps was removed — the caps are an
+# even-split default, finalized by Pod B in `_allot_team_caps`.)
 
 def _allot_team_caps(org: OrgState, backend, head: Role,
                      team_objectives: List[Dict[str, Any]],
-                     config: Optional[Dict[str, Any]] = None) -> None:
-    """the head allots the **team/IC caps** (a cap per team, bounded
-    by the department cap), then **Pod B** (all managers + the head) finalizes
-    them — the **head has final say**. The finalized caps are stored on the
-    org (``org.team_caps``). A no-op if the department has no cap allotted
-    (the org then falls back to the per-manager IC cap).
+                     config: Optional[Dict[str, Any]] = None,
+                     halt_fn: Optional[Callable[[str, str, str], None]] = None) -> None:
+    """The **team/IC caps** (a cap per team, bounded by the department cap)
+    default to an **even split** of the department cap across the teams, then
+    **Pod B** (all managers + the head) finalizes them — the **head has final
+    say**. The finalized caps are stored on the org (``org.team_caps``). A
+    no-op if the department has no cap allotted (the org then falls back to
+    the per-manager IC cap).
 
-    **Error containment** (a headcount hiccup must not kill the run): the
-    head's allotment gets one corrective retry, and a final failure is
-    contained (a visible org event; the org falls back to the per-manager IC
-    cap). A Pod B failure is likewise contained (a visible org event; the
-    head's allotment stands — the head has final say, and a headcount pod
-    must not take down the phase it sizes)."""
+    (The head's own LLM allotment of the team caps was removed — the headcount
+    is no longer allotted by the head; the caps are an even-split default,
+    finalized by Pod B.)
+
+    **Error containment** (a headcount hiccup must not kill the run): a Pod B
+    failure is contained (a visible org event; the even-split caps stand — the
+    head has final say, and a headcount pod must not take down the phase it
+    sizes)."""
     dept_cap = org.department_caps.get(head.department, 0)
     if not dept_cap:
         return
     teams = [t.get("team") or t.get("manager_id", "") for t in team_objectives]
-    # 1. The head allots the team caps (a resourcing decision), with one
-    # corrective retry on a failure. The `TEAM_CAP_DEFAULT` knob (if set) is a
-    # resourcing hint in the context. A final failure is contained (a visible
-    # org event; the org falls back to the per-manager IC cap).
-    ctx = _allot_team_caps_ctx(head, teams, int(dept_cap),
-                               (config or {}).get("team_cap_default"))
-    out, err = _invoke_contained(
-        backend, head, ctx,
-        classify_complexity(4, head, {"is_decision": True}), phase=4)
-    if err is not None:
-        org.log_event("headcount_allotment_failed", head.id, None,
-                      {"error": err})
-    caps = _parse_team_caps(out, teams, int(dept_cap)) if out else {}
-    # Robust fallback: if the head's allotment failed or returned an empty /
-    # malformed mapping, default to an **even split** of the department cap
-    # across the teams. The cap chain must NOT silently collapse to no caps —
-    # with no team caps the only backstop left is the hard org-size cap.
-    if not caps and teams:
+    # The team caps default to an **even split** of the department cap across
+    # the teams (the head's own LLM allotment was removed — the headcount is
+    # no longer allotted by the head; the caps are finalized by Pod B below).
+    # The cap chain must NOT silently collapse to no caps — with no team caps
+    # the only backstop left is the hard org-size cap.
+    caps: Dict[str, int] = {}
+    if teams:
         per = max(1, int(dept_cap) // len(teams))
         caps = {t: per for t in teams}
         org.log_event("team_cap_defaulted", head.id, None,
                       {"caps": caps,
-                       "reason": "head allotment empty/failed — even-split "
-                                 "default"})
+                       "reason": "team caps default to an even split of the "
+                                 "department cap (the head's LLM allotment "
+                                 "was removed — Pod B finalizes)"})
     # 2. Pod B (all managers + the head) finalizes the team caps — the head
     # has final say (the pod deliberates; the head's allotment is the final).
     # The head is a member (like Pod A's leader) so a single-manager
@@ -183,15 +145,25 @@ def _allot_team_caps(org: OrgState, backend, head: Role,
             log_devils_advocate_listening(org, pod, org.roles)
             run_pod(backend, pod,
                     max_rounds=(config or {}).get("headcount_pod_rounds"),
-                    transcripts_dir=(config or {}).get(
-                        "pod_transcripts_dir", "pods/transcripts"),
-                    phase=4)
+                    transcripts_dir=paths.anchored(
+                        (config or {}).get(
+                            "pod_transcripts_dir", "pods/transcripts")),
+                    phase=4, org=org, halt_fn=halt_fn)
         except Exception as e:
             # A pod failure (a membership issue, or a manager's malformed /
             # free-form reply) is contained — a visible org event; the head's
             # allotment stands (the head has final say).
             org.log_event("headcount_pod_failed", head.id, None,
                           {"error": str(e)})
+        else:
+            # Fix 2: an invoke failure is now contained INSIDE run_pod (not
+            # propagated out of it), so the except branch above no longer sees
+            # it. Log the contained failure here (from the pod's flag) so the
+            # containment is visible — a visible org event; the head's
+            # allotment stands (the head has final say).
+            if pod.had_failure:
+                org.log_event("headcount_pod_failed", head.id, None,
+                              {"error": pod.failure_reason})
     # 3. Store on the org (the head's caps are the final — the head has final
     # say).
     for team, cap in caps.items():
@@ -209,10 +181,17 @@ def run_plan(
     config: Optional[Dict[str, Any]] = None,
     solo: Optional[SoloTracker] = None,
     timing: Optional[TimingTracker] = None,
+    work_items: Optional[WorkItemTracker] = None,
+    halt_fn: Optional[Callable[[str, str, str], None]] = None,
 ) -> PlanResult:
     """Run Phase 4 (Plan): the leader decomposition + the per-department head
     workflow (policies, team decomposition, manager hiring). Returns a
     ``PlanResult`` for Phase 5 (Staff) to consume.
+
+    ``work_items`` (optional) is the session's work-item tracker; when supplied,
+    each department is marked started/completed in the per-department loop so a
+    crash mid-phase checkpoints the completed departments (exact next-role
+    resumption skips them on resume).
 
     ``approver_fn`` (optional) lets the plan hire the managers it decomposes
     onto when they don't exist yet (the heads->managers chain); without it,
@@ -232,8 +211,9 @@ def run_plan(
     efficiency_panel = ""
     if timing is not None:
         efficiency_panel = _efficiency_panel_text(timing.snapshot())
-    out = backend.invoke(
-        leader, _leader_ctx(digest, head_ids, efficiency_panel=efficiency_panel),
+    out = _invoke_decomposition(
+        backend, leader,
+        _leader_ctx(digest, head_ids, efficiency_panel=efficiency_panel),
         reasoning=classify_complexity(4, leader, {}), phase=4)
     # A single head's leader-replacement proposal (with reasoning) triggers the
     # per-head unanimous vote. The new-leader candidate is supplied by the
@@ -283,6 +263,14 @@ def run_plan(
                 {"reason": "leader produced no department_objectives (empty "
                            "Phase 4 decomposition)"},
             )
+    # Force the governance department to be processed last (the consolidated
+    # safety + morality + HR supervisor reviews the iteration's work after the
+    # operational departments).
+    if dept_objectives:
+        def _governance_last(obj):
+            head = org.get(obj.get("head_id", ""))
+            return 1 if (head and head.department == "governance") else 0
+        dept_objectives = sorted(dept_objectives, key=_governance_last)
 
     # the **leader+head clarification pods** (per operational
     # department) — a 2-member parent+child pod that clarifies the
@@ -297,32 +285,43 @@ def run_plan(
         head = org.get(obj.get("head_id", ""))
         if head is None or head.is_required:
             continue
-        pod = form_pod(
+        pod = safe_form_pod(
             roles_with_leader, leader.id, [leader.id, head.id],
             f"Clarify the department's mission (department {head.department})",
             kind="clarification",
+            org=org, backend=backend, initiator=leader, phase=4,
         )
-        # the devil's advocate "listens" to the leader+head pod
-        # (visible, never silent).
-        log_devils_advocate_listening(org, pod, roles_with_leader)
-        _run_contained_pod(backend, org, pod,
-                           max_rounds=(config or {}).get(
-                               "clarification_pod_rounds"),
-                           transcripts_dir=(config or {}).get(
-                               "pod_transcripts_dir", "pods/transcripts"),
-                           phase=4)
-        if pod.decision:
-            clarifications[head.id] = pod.decision
+        if pod is not None:
+            # the devil's advocate "listens" to the leader+head pod
+            # (visible, never silent).
+            log_devils_advocate_listening(org, pod, roles_with_leader)
+            _run_contained_pod(backend, org, pod,
+                               max_rounds=(config or {}).get(
+                                   "clarification_pod_rounds"),
+                               transcripts_dir=paths.anchored(
+                                   (config or {}).get(
+                                       "pod_transcripts_dir",
+                                       "pods/transcripts")),
+                               phase=4, halt_fn=halt_fn)
+            if pod.decision:
+                clarifications[head.id] = pod.decision
 
     # Pre-decomposition: every department head (operational AND required)
     # authors its department POLICY + POLICY_SUMMARY. **:** the policy
     # is authored AFTER the leader+head clarification pod, so it reflects the
     # clarified mission (the pod → policy sequencing is strict).
-    head_policies = generate_head_policies(
-        backend, org, dept_objectives, digest,
-        clarifications=clarifications,
-        history=history,
-    )
+    # When the leader's decomposition is empty (no department objectives),
+    # there is no work to dispatch — skip the head policy generation (it would
+    # invoke every head for no reason) and record empty policies (a visible
+    # no-op, never silent).
+    if dept_objectives:
+        head_policies = generate_head_policies(
+            backend, org, dept_objectives, digest,
+            clarifications=clarifications,
+            history=history,
+        )
+    else:
+        head_policies = {}
 
     departments: List[Dict[str, Any]] = []
     for obj in dept_objectives:
@@ -339,8 +338,19 @@ def run_plan(
                      "reason": "head not in the org (never created in Phase 3)"},
                 )
             continue
-        head_out = backend.invoke(
-            head, _head_ctx(head, obj.get("objective", ""), digest),
+        # work-item checkpointing — skip this department if it is already
+        # completed (a resume from a checkpoint). Its managers are already
+        # hired (on disk), so re-running it would only duplicate work.
+        if work_items is not None and work_items.is_completed(4, head.id):
+            continue
+        # work-item checkpointing — mark this department started (the
+        # checkpoint's recovery state; on resume, completed departments are
+        # skipped, so a crash mid-department re-runs only this department).
+        if work_items is not None:
+            work_items.mark_started(4, head.id, "department")
+        head_out = _invoke_decomposition(
+            backend, head,
+            _head_ctx(head, obj.get("objective", ""), digest),
             reasoning=classify_complexity(4, head, {}), phase=4)
         team_objectives = _decomposition_list(head_out, "team_objectives")
         # Solo (P4, head): record the head's decomposition (out-of-pod work)
@@ -395,12 +405,17 @@ def run_plan(
         # the head allots the **team/IC caps** (Phase 4) +:
         # **Pod B** (all managers + the head) finalizes them (the head has final
         # say).
-        _allot_team_caps(org, backend, head, team_objectives, config)
+        _allot_team_caps(org, backend, head, team_objectives, config,
+                          halt_fn=halt_fn)
         departments.append({
             "head": head,
             "objective": obj.get("objective", ""),
             "team_objectives": team_objectives,
         })
+        # work-item checkpointing — mark this department completed (the
+        # checkpoint's recovery state).
+        if work_items is not None:
+            work_items.mark_completed(4, head.id)
     return PlanResult(
         digest=digest,
         dept_objectives=dept_objectives,

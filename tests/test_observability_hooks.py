@@ -1,4 +1,8 @@
-"""Tests for the observability data hooks (OBSERVABILITY_CHECKLIST.md Phase 1).
+"""Tests for the observability data hooks.
+
+(Historically these targeted "Phase 1" of `OBSERVABILITY_CHECKLIST.md`; that
+file was removed in commit 9cc0ac8. The hooks themselves are the authority —
+see ``observability/dashboard.py``, which tails the logs these tests cover.)
 
 - ``OrgState.log_event`` timestamps + department details (in-memory, no files).
 - ``OpenAIBackend`` per-call outcome reporting via ``on_call`` (fake httpx,
@@ -116,14 +120,18 @@ def test_backend_reports_content_fallback_outcome(monkeypatch):
     assert stats[0]["outcome"] == "content_fallback"
 
 
-def test_backend_reports_error_outcome_and_raises(monkeypatch):
+def test_backend_reports_prose_recovered_outcome(monkeypatch):
+    # Fix 1: the model answered in pure prose (no tool call, no JSON) — a
+    # valid envelope is recovered (a visible note + a safe fallback, never a
+    # crash) and reported as a `prose_recovered` outcome (via on_call) instead
+    # of the old `error` outcome (which raised OpenAIOutputError).
     _install_fake_httpx(monkeypatch, _content_reply("I cannot comply."))
     stats = []
     backend = OpenAIBackend(model="m", base_url="http://x/v1")
     backend.on_call = stats.append
-    with pytest.raises(OpenAIOutputError):
-        backend.invoke(_role(), "ctx")
-    assert stats[0]["outcome"] == "error"
+    out = backend.invoke(_role(), "ctx")  # must not raise (Fix 1)
+    assert out["error"] == "prose_not_tool_call"
+    assert stats[0]["outcome"] == "prose_recovered"
     assert stats[0]["error"]  # the offending text is visible
 
 

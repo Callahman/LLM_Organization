@@ -28,6 +28,7 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -54,7 +55,10 @@ ARCHITYPE_LEVEL = {
 }
 
 POLL_INTERVAL = 1.0
-SNAPSHOT_CAP = 500  # max records per series in a snapshot
+SNAPSHOT_CAP = 100  # max records per series in a snapshot (last 100 points —
+                    # the user does not need 500-point granularity; a slower
+                    # org produces far fewer records, so 100 covers the full
+                    # recent history at a glance)
 
 
 class Watcher:
@@ -154,6 +158,18 @@ class Watcher:
         # distinct roles invoked in the current phase, with their latest ts).
         self.current_phase: int = 0
         self._active_roles: Dict[str, Dict[str, Any]] = {}
+        # B ("moving vs stuck"): the ts of the first invocation in the current
+        # phase (for "phase N for Xs") + the ts of the most recent invocation
+        # (for "last invocation Xs ago" — a stale phase is visibly stuck).
+        self.current_phase_started_ts: float = 0.0
+        self.last_invocation_ts: float = 0.0
+        # D ("in-progress iteration values"): the start ts of each phase seen
+        # in the current cycle (phase -> ts). When a phase ends (the next phase
+        # starts), its duration is start->next-start. The CURRENT phase's
+        # duration is start->now (still running) — this is the "in-progress"
+        # value the user wants to see (the cycle is slow, so the partial
+        # durations are the most useful signal).
+        self.phase_start_ts: Dict[int, float] = {}
 
     # --- ingestion (pure state mutations) -----------------------------------
 
@@ -197,16 +213,32 @@ class Watcher:
         phase = int(e.get("phase", 0) or 0)
         if not phase:
             return
+        ts = float(e.get("ts") or time.time())
         if phase != self.current_phase:
+            prev_phase = self.current_phase
             self.current_phase = phase
             self._active_roles = {}
+            # B: a new phase starts — record its start ts (for "phase N for
+            # Xs").
+            self.current_phase_started_ts = ts
+            # D: a new phase starts — record its start ts (for the in-progress
+            # partial durations). The previous phase's duration is now
+            # start->this-start (it has ended). A phase-8 -> phase-1 wrap is a
+            # new cycle: reset the partial durations (the previous cycle is
+            # complete).
+            if phase == 1 and prev_phase == 8 and self.phase_start_ts:
+                self.phase_start_ts = {}
+            self.phase_start_ts[phase] = ts
+        # B: record the most recent invocation's ts (for "last invocation Xs
+        # ago" — a stale phase is visibly stuck).
+        self.last_invocation_ts = ts
         role = e.get("role", "") or e.get("name", "")
         if role:
             self._active_roles[role] = {
                 "role": role,
                 "phase": phase,
                 "department": e.get("department", ""),
-                "ts": e.get("ts", time.time()),
+                "ts": ts,
             }
 
     def ingest_tool_call(self, e: Dict[str, Any]) -> None:
@@ -245,6 +277,24 @@ class Watcher:
          panel (the Phase 3-8 loop metrics: T_total, T_p, T_dept, T_role,
         H_peak, C, N_created, M_satisfaction, E, EFFICIENCY_FLOOR)."""
         self.efficiency_metrics = e
+
+    def _phase_durations(self) -> Dict[int, float]:
+        """D: the partial phase durations for the current cycle (phase ->
+        seconds). A finished phase's duration is start->next-start; the
+        CURRENT phase's duration is start->now (still running) — the
+        "in-progress" value the user wants to see (the cycle is slow, so the
+        partial durations are the most useful signal)."""
+        now = time.time()
+        phases = list(self.phase_start_ts.items())  # in order
+        durations: Dict[int, float] = {}
+        for i, (phase, start) in enumerate(phases):
+            if i + 1 < len(phases):
+                # A finished phase: duration is start->next-start.
+                durations[phase] = max(0.0, phases[i + 1][1] - start)
+            else:
+                # The current phase: duration is start->now (still running).
+                durations[phase] = max(0.0, now - start)
+        return durations
 
     def ingest_pod_transcript(
         self, pod_id: str, entries: List[Dict[str, Any]]
@@ -460,11 +510,16 @@ class Watcher:
 
     def snapshot(self) -> Dict[str, Any]:
         with self._lock:
+            now = time.time()
             pods = [
                 {
                     "id": p["id"],
                     "status": p["status"],
                     "updated": p["updated"],
+                    # B ("moving vs stuck"): seconds since the pod's transcript
+                    # last changed ("updated Xs ago" — a long-stale active pod
+                    # is visibly stuck).
+                    "updated_age": now - p["updated"],
                     "entries": p["entries"][-200:],
                 }
                 for p in (self.pods[k] for k in sorted(self.pods))
@@ -552,6 +607,24 @@ class Watcher:
                         self._active_roles[k]
                         for k in sorted(self._active_roles)
                     ],
+                    # B ("moving vs stuck"): seconds since the current phase
+                    # started ("phase N for Xs") + seconds since the most
+                    # recent invocation ("last invocation Xs ago" — a stale
+                    # phase is visibly stuck). 0.0 until the first invocation.
+                    "current_phase_elapsed": (
+                        time.time() - self.current_phase_started_ts
+                        if self.current_phase_started_ts else 0.0),
+                    "last_invocation_age": (
+                        time.time() - self.last_invocation_ts
+                        if self.last_invocation_ts else 0.0),
+                    # D ("in-progress iteration values"): the partial phase
+                    # durations for the current cycle (phase -> seconds). A
+                    # finished phase's duration is start->next-start; the
+                    # CURRENT phase's duration is start->now (still running) —
+                    # the "in-progress" value the user wants to see (the cycle
+                    # is slow, so the partial durations are the most useful
+                    # signal).
+                    "phase_durations": self._phase_durations(),
                     # the cycle-level summaries (one row per cycle, with the
                     # per-iteration wall-clock duration + the per-phase
                     # breakdown) — the source for the org-flow panel (one row
@@ -625,12 +698,21 @@ def make_server(watcher: Watcher, host: str, port: int) -> ThreadingHTTPServer:
 # --- entry point -------------------------------------------------------------
 
 def _watch_loop(watcher: Watcher) -> None:
+    failures = 0
     while True:
         time.sleep(POLL_INTERVAL)
         try:
             watcher.poll()
+            failures = 0
         except Exception:
-            pass  # the dashboard must never break; keep polling
+            # The dashboard must never break; keep polling. But a persistent
+            # failure must not spin silently forever: surface the first one of
+            # each failure streak on stderr (once, not every poll) so the
+            # operator knows the snapshot may be stale.
+            failures += 1
+            if failures == 1:
+                print("[dashboard] watcher.poll() failed — the snapshot may be "
+                      "stale", file=sys.stderr)
 
 
 def main() -> int:

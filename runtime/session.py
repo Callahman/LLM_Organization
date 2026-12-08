@@ -54,8 +54,8 @@ from roles.base import Role
 from runtime.llm import LLMBackend, MemoryBackend, TimeoutBackend
 from runtime.intake import run_intake, IntakeResult
 from runtime.mission import run_mission, MissionResult, load_mission
-from runtime.org import OrgState, bootstrap, allot_department_caps
-from runtime import dispatch
+from runtime.org import OrgState, bootstrap
+from runtime.dispatch_common import _process_efficiency, run_automation
 from runtime import plan, staff, execute
 from runtime.pods import (
     SoloTracker,
@@ -63,8 +63,13 @@ from runtime.pods import (
     run_pod,
     log_devils_advocate_listening,
 )
+from runtime.dispatch_common import safe_form_pod
+from runtime.atomic import atomic_write_json
 from runtime.history import HistoryStore
 from runtime.timing import TimingTracker, TimingBackend
+from runtime.checkpoint import (
+    WorkItemTracker, CheckpointBackend, VERIFY_WORK_PREAMBLE,
+)
 from runtime.efficiency import (
     EfficiencyMeter,
     compute_m_satisfaction,
@@ -73,6 +78,12 @@ from runtime.efficiency import (
 from runtime.complexity import (
     RoutingBackend, ThinkingBudget, classify_complexity,
 )
+from runtime import paths
+
+# The repo root lives in runtime/paths.py (the single source of truth, audit
+# Story 0.1 follow-up). Every default filesystem path below is anchored there
+# so a caller that forgets to override it can never write to the process's
+# current working directory.
 
 
 @dataclass
@@ -102,6 +113,15 @@ def build_backend(
     ``on_call``/``on_stream`` observability wiring explicit and testable (it
     was previously implicit in ``Session.__init__``).
 
+    Takes the **raw** backend produced by ``runtime/llm_api.py::make_backend``
+    and wraps it. Do not confuse the two: ``make_backend`` *selects* a backend
+    from the environment; this factory *wraps* one in the chain.
+
+    Note this builds only the **inner four** layers. ``Session.__init__`` adds
+    two more outside it (``TimingBackend`` at :196, ``CheckpointBackend`` at
+    :206), so the chain a real run uses is, outermost to innermost:
+    ``Checkpoint -> Timing -> Memory -> Routing -> Timeout -> raw``.
+
     - Wires ``on_call``/``on_stream`` on the raw backend (if it supports them,
       e.g. ``OpenAIBackend``) to the history audit trail.
     - Wraps the raw backend in a ``TimeoutBackend`` (a per-invoke timeout).
@@ -110,11 +130,14 @@ def build_backend(
     """
     # Tool-call observability: if the raw backend supports per-call stats
     # (OpenAIBackend), record each call's outcome to history/tool_calls.jsonl.
-    if hasattr(raw, "on_call"):
-        raw.on_call = history.log_tool_call
     # Live "model stream" observability: if the raw backend supports per-chunk
     # streaming (OpenAIBackend), forward each streamed chunk to
-    # history/stream.jsonl (the dashboard's live "model stream" window).
+    # history/stream.jsonl (the dashboard's live "model stream" window). The
+    # per-chunk text is capped (log_stream's max_chars) so the live window
+    # stays useful while the file is bounded (the uncapped per-chunk log was
+    # ~23MB per 91-minute run).
+    if hasattr(raw, "on_call"):
+        raw.on_call = history.log_tool_call
     if hasattr(raw, "on_stream"):
         raw.on_stream = history.log_stream
     # Bound the actual backend call: a per-invoke timeout (a visible
@@ -147,6 +170,7 @@ class Session:
     ):
         self.leader = leader
         self.config = config or {}
+        history_dir = paths.anchored(history_dir)
         self.org = OrgState(history_dir=history_dir)
         self.history = HistoryStore(
             history_dir=history_dir,
@@ -169,6 +193,21 @@ class Session:
         # attributes, e.g. save_state / load_state / seed_cross_team).
         self.timing = TimingTracker(history_dir=history_dir)
         self.backend = TimingBackend(self.backend, self.timing)
+        # work-item checkpointing — the WorkItemTracker records per-phase
+        # work-item progress (completed departments / teams / ICs + the in-
+        # progress one); it is persisted into state/checkpoint.json (the
+        # recovery state) and, on resume, seeded so completed work items are
+        # skipped (exact next-role resumption). The CheckpointBackend wraps the
+        # chain (outermost) so every invoke is counted and the N-action
+        # checkpoint fires every N invokes (a light progress marker).
+        self.work_items = WorkItemTracker()
+        self._current_phase: int = 1
+        self.backend = CheckpointBackend(
+            self.backend,
+            every_n=self.config.get("checkpoint_every_n_actions", 5),
+            verify_preamble=VERIFY_WORK_PREAMBLE,
+        )
+        self.backend.on_checkpoint = self._maybe_action_checkpoint
         # the efficiency meter — instruments the Phase 3-8 loop
         # per iteration (T_total, T_p3..T_p8, T_dept, T_role, H_peak, C,
         # N_created), computes the efficiency score E (M_satisfaction /
@@ -187,8 +226,8 @@ class Session:
         # multi-role pods). Transcripts grow per round in pods/transcripts/.
         self.solo = SoloTracker(
             leader,
-            transcripts_dir=self.config.get("pod_transcripts_dir",
-                                            "pods/transcripts"),
+            transcripts_dir=paths.anchored(
+                self.config.get("pod_transcripts_dir", "pods/transcripts")),
         )
         self.cycles = 0
 
@@ -254,45 +293,58 @@ class Session:
             parent = roles.get(parent_id)
             if parent is None:
                 continue
-            pod = form_pod(
+            pod = safe_form_pod(
                 roles, parent.id, [parent.id, role.id],
                 f"{role.id} reports to {parent.id} (status / results / "
                 f"fire-replace-keep decisions + headcount changes)",
                 kind="reporting",
+                org=self.org, backend=self.backend, initiator=parent, phase=7,
             )
-            # the devil's advocate "listens" to a reporting pod when
-            # the parent is a head (visible, never silent).
-            log_devils_advocate_listening(self.org, pod, roles)
-            run_pod(self.backend, pod, max_rounds=max_rounds, phase=7,
-                    transcripts_dir=self.config.get(
-                        "pod_transcripts_dir", "pods/transcripts"))
+            if pod is not None:
+                # the devil's advocate "listens" to a reporting pod when
+                # the parent is a head (visible, never silent).
+                log_devils_advocate_listening(self.org, pod, roles)
+                run_pod(self.backend, pod, max_rounds=max_rounds, phase=7,
+                        transcripts_dir=paths.anchored(self.config.get(
+                            "pod_transcripts_dir", "pods/transcripts")),
+                        org=self.org, halt_fn=self.halt_bau)
         # head→leader: each (operational) department head reports to the
-        # leader. The required governance heads (hr / safety / morality) are
-        # skipped — like the Phase 4 clarification pod, the leader+head working
-        # pods exclude the governance departments (they have no work teams to
-        # report status / results / headcount changes on).
+        # leader. The required head is skipped (`head.is_required`, set for the
+        # single **governance** department in `REQUIRED_DEPARTMENTS` —
+        # `runtime/org.py:45`, which consolidates safety + morality + HR
+        # resourcing into one supervisor). Like the Phase 4 clarification pod,
+        # the leader+head working pods exclude the governance department (it has
+        # no work teams to report status / results / headcount changes on).
         for head in self.org.department_heads():
             if head.is_required:
                 continue
-            pod = form_pod(
+            pod = safe_form_pod(
                 roles, self.leader.id, [self.leader.id, head.id],
                 f"{head.id} reports to {self.leader.id} (status / results / "
                 f"fire-replace-keep decisions + headcount changes)",
                 kind="reporting",
+                org=self.org, backend=self.backend, initiator=self.leader,
+                phase=7,
             )
-            # the devil's advocate "listens" to the head→leader pod
-            # (the leader is a member — visible, never silent).
-            log_devils_advocate_listening(self.org, pod, roles)
-            run_pod(self.backend, pod, max_rounds=max_rounds, phase=7,
-                    transcripts_dir=self.config.get(
-                        "pod_transcripts_dir", "pods/transcripts"))
+            if pod is not None:
+                # the devil's advocate "listens" to the head→leader pod
+                # (the leader is a member — visible, never silent).
+                log_devils_advocate_listening(self.org, pod, roles)
+                run_pod(self.backend, pod, max_rounds=max_rounds, phase=7,
+                        transcripts_dir=paths.anchored(self.config.get(
+                            "pod_transcripts_dir", "pods/transcripts")),
+                        org=self.org, halt_fn=self.halt_bau)
 
-    def _evaluate_progress(self) -> str:
+    def _evaluate_progress(self, has_work: bool = True) -> str:
         # the **reporting pods** (ic→manager, manager→head,
         # head→leader) run BEFORE the leader's synthesis — the child reports
         # to the parent (after work), and the decisions the pods close on are
         # carried up to the leader (the existing `self.pods` carry-over path).
-        self._run_reporting_pods()
+        # When there is NO work (zero dispatch units), there is nothing
+        # to report — skip the reporting pods (they would run 2-member
+        # pods for no reason) and go straight to the leader's synthesis.
+        if has_work:
+            self._run_reporting_pods()
         ctx = EVALUATE_INSTRUCTION
         # include the efficiency breakdown + E + the mandate to keep E
         # high (the most recent finished iteration's metrics).
@@ -372,7 +424,15 @@ class Session:
             from runtime import permissions
             da_policy = permissions.read_file(
                 da, tiers.policy_path(tiers.DEVILS_ADVOCATE_ROLE))
-        except Exception:
+        except Exception as e:
+            # Visible: the DA's own policy could not be read. A missing policy
+            # changes the gut-check verdict, so this is logged, never silent
+            # (mirrors the department-policy read-failure event in
+            # _department_work_summary).
+            self.org.log_event("devils_advocate_own_policy_read_failed",
+                               da.id, None,
+                               {"phase": 7, "cycle": self.cycles,
+                                "error": str(e)})
             da_policy = ""
         if (da_policy or "").strip():
             ctx += " YOUR OWN POLICY (in place): " + da_policy.strip()
@@ -552,8 +612,9 @@ class Session:
         """when ``E < EFFICIENCY_FLOOR``, the Leader must take a visible
         efficiency action. Invoke the Leader with the efficiency breakdown +
         the mandate, and process its ``efficiency`` action (fire / reassign /
-        report / automate) via ``dispatch._process_efficiency`` (the automation
-        action runs the IC-writes-script -> fired -> script-executed flow)."""
+        report / automate) via ``dispatch_common._process_efficiency`` (the
+        automation action runs the IC-writes-script -> fired ->
+        script-executed flow)."""
         ctx = (
             "PHASE 8 (efficiency floor): the efficiency score E is BELOW the "
             f"floor ({snap['E']:.3f} < {snap['EFFICIENCY_FLOOR']}). You MUST "
@@ -577,12 +638,12 @@ class Session:
         )
         eff = out.get("efficiency")
         if isinstance(eff, dict):
-            dispatch._process_efficiency(
+            _process_efficiency(
                 self.org, self.leader, eff, self._approver_fn, self.history)
             # the automation action (IC writes a script -> fired ->
             # script executed).
             if eff.get("action") == "automate":
-                dispatch.run_automation(
+                run_automation(
                     self.org, self.leader, eff, self.backend,
                     self._approver_fn, self.history)
         else:
@@ -629,31 +690,56 @@ class Session:
         pre-crash state requires to be recoverable."""
         return {self.leader.id, *self.org.roles.keys()}
 
-    def _checkpoint(self, phase: int, cycle: int) -> str:
+    def _checkpoint(self, phase: int, cycle: int, full: bool = True) -> str:
         """Write a mid-run checkpoint: persist the org chart
         + each role's memory + the event log, then record the phase/cycle
-        reached in `state/checkpoint.json` (`{"phase", "cycle", "ts"}`). A
-        crash after this point loses at most the work done since — the current
-        iteration's hires, not the whole run. The checkpoint file itself is
-        written atomically (tmp + `os.replace`). Returns the checkpoint path."""
-        org_chart_path = self.config.get("org_chart_path", "state/org_chart.json")
-        memory_dir = self.config.get("memory_dir", "state/role_memory")
-        checkpoint_path = self.config.get("checkpoint_path", "state/checkpoint.json")
-        self.org.save(org_chart_path)
-        # prune stale (fired) roles' memories before saving —
-        # only the active role ids (the current org's role ids + the leader)
-        # are persisted.
-        self.backend.save_state(memory_dir,
-                                active_role_ids=self._active_role_ids())
-        self.org.write_events()
+        reached (plus the work-item recovery state) in `state/checkpoint.json`.
+        A crash after this point loses at most the work done since — the
+        current work item, not the whole phase. The checkpoint file itself is
+        written atomically (tmp + `os.replace`). Returns the checkpoint path.
+
+        ``full`` (default True) controls whether the heavy state (org chart +
+        role memory + events) is persisted. The work-item / phase-boundary
+        checkpoints use ``full=True`` (the primary recovery points); the N-action
+        progress marker (``_maybe_action_checkpoint``) uses ``full=False`` so it
+        is cheap to write every N invokes (it records only the phase/cycle +
+        work-item state — the heavy state is persisted at the next work-item /
+        phase-boundary checkpoint)."""
+        org_chart_path = paths.anchored(
+            self.config.get("org_chart_path", "state/org_chart.json"))
+        memory_dir = paths.anchored(
+            self.config.get("memory_dir", "state/role_memory"))
+        checkpoint_path = paths.anchored(
+            self.config.get("checkpoint_path", "state/checkpoint.json"))
+        if full:
+            self.org.save(org_chart_path)
+            # prune stale (fired) roles' memories before saving —
+            # only the active role ids (the current org's role ids + the leader)
+            # are persisted.
+            self.backend.save_state(memory_dir,
+                                    active_role_ids=self._active_role_ids())
+            self.org.write_events()
         parent = os.path.dirname(checkpoint_path)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        tmp = checkpoint_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"phase": phase, "cycle": cycle, "ts": time.time()}, f)
-        os.replace(tmp, checkpoint_path)
-        return checkpoint_path
+        # the checkpoint payload: the existing {phase, cycle, ts} + the work-item
+        # recovery state (completed_work_items + current_work_item) + the action
+        # count (the N-action cadence's progress marker).
+        payload = {"phase": phase, "cycle": cycle, "ts": time.time(),
+                   "action_count": getattr(self.backend, "action_count", 0)}
+        payload.update(self.work_items.snapshot())
+        # Atomic (tmp + os.replace), falling back to a direct write if the DSH
+        # sandbox denies the rename (a denied rename must not take down the run
+        # — the checkpoint is still persisted).
+        return atomic_write_json(checkpoint_path, payload)
+
+    def _maybe_action_checkpoint(self) -> None:
+        """The N-action checkpoint callback (fired by the CheckpointBackend
+        every N invokes). Writes a **light** progress marker (full=False) so it
+        is cheap to write frequently — it records the current phase/cycle + the
+        work-item state, but not the heavy org chart / memory / events (those
+        are persisted at the work-item / phase-boundary checkpoints)."""
+        self._checkpoint(self._current_phase, self.cycles, full=False)
 
     # --- The self-improving loop (bounded) ---------------------------------
 
@@ -663,6 +749,10 @@ class Session:
         logged even if the phase fails (a visible, measurable crash), and the
         original exception still propagates."""
         started = time.time()
+        # the current phase (for the N-action checkpoint callback — the
+        # CheckpointBackend fires _maybe_action_checkpoint every N invokes and
+        # needs to know which phase to record).
+        self._current_phase = phase
         try:
             return fn(*args, **kwargs)
         finally:
@@ -684,6 +774,7 @@ class Session:
         max_iterations: int = 3,
         revisit: bool = False,
         resume_from_phase: int = 1,
+        work_items_state: Optional[Dict[str, Any]] = None,
     ) -> SessionResult:
         """Run the pipeline: Phases 1-3 run **once** (intake, mission, org
         bootstrap), then Phases 4-8 **iterate** (plan, staff, execute,
@@ -708,10 +799,30 @@ class Session:
         # actions the Leader takes). Stored so the Phase 6 efficiency action
         # can call it.
         self._approver_fn = approver_fn
+        # work-item checkpointing — seed the work-item tracker from the
+        # checkpoint's recovery state (so completed work items are skipped on
+        # resume — exact next-role resumption). The in-progress work item is
+        # NOT seeded (it is re-run from scratch, per option (i)). The
+        # CheckpointBackend's `resuming` flag is set so the verify-work
+        # preamble is prepended to prompts (scoped to the resumed phase).
+        if work_items_state is not None:
+            self.work_items.seed(
+                work_items_state.get("completed_work_items", {}),
+            )
+            self.backend.resuming = True
         memory_dir = self.config.get("memory_dir", "state/role_memory")
         org_chart_path = self.config.get("org_chart_path", "state/org_chart.json")
         mission_path = self.config.get("mission_path", "MISSION.md")
         checkpoint_path = self.config.get("checkpoint_path", "state/checkpoint.json")
+        # Every default above is repo-root-relative, never cwd-relative: a
+        # caller that omits one still writes inside the repo instead of
+        # scattering state into whatever directory the process happened to
+        # start in. An explicit config value (absolute or relative) wins.
+        memory_dir = paths.anchored(memory_dir)
+        org_chart_path = paths.anchored(org_chart_path)
+        mission_path = paths.anchored(mission_path)
+        checkpoint_path = paths.anchored(checkpoint_path)
+        state_dir = paths.anchored(self.config.get("state_dir", "state"))
 
         # (minimal): a checkpoint left by a crashed run is
         # discoverable — if one exists and this is not a revisit, surface it
@@ -773,7 +884,7 @@ class Session:
                 history_dir=self.org.history_dir,
                 current_mission=current_mission,
                 mission_path=mission_path,
-                state_dir=self.config.get("state_dir", "state"),
+                state_dir=state_dir,
             )
             self.phases[1] = self.phases.get(1, 0) + 1
             # Solo (P1): record the leader's intake so the dashboard can
@@ -820,16 +931,12 @@ class Session:
                 additive=revisit,
                 bootstrap_timeout_seconds=self.config.get(
                     "bootstrap_timeout_seconds",
-                    self.config.get("ic_timeout_seconds")))
+                    self.config.get("ic_timeout_seconds")),
+                history=self.history)
             p3_ended = time.time()
             self.org.write_events()
-            # the leader allots the **department caps** + **Pod A**
-            # (all heads + the leader, the leader has final say) — the
-            # department headcount is finalized + recorded in the mission
-            # addendum (before the Phase 4 plan allots the team caps).
-            allot_department_caps(
-                self.org, self.backend, self.leader, mission_path,
-                config=self.config)
+            # (The leader's Phase-3 department-cap allotment + Pod A was
+            # removed — the headcount is no longer allotted by the leader.)
             # checkpoint after Phase 3 — a crash in Phase 4
             # loses at most the current iteration's hires, not the
             # bootstrapped org.
@@ -850,6 +957,15 @@ class Session:
         status = "complete"
         for _ in range(max_iterations):
             self.cycles += 1
+            # work-item checkpointing — a new loop iteration (Phases 4-8)
+            # re-runs from scratch (the self-improving loop), so the previous
+            # iteration's completed work items must NOT carry over: a
+            # department already planned last iteration is re-planned this
+            # one (skipping it would dispatch zero work and escalate a no-op
+            # cycle). The resume seed (from a crashed run's checkpoint) is
+            # consumed by the FIRST iteration only.
+            if self.cycles > 1:
+                self.work_items.reset()
             # The wall-clock start of this iteration (Phases 4-8) — the source
             # for the cycle-level summary's `duration` (the per-iteration wall
             # clock, distinct from the efficiency meter's T_total, which is
@@ -878,8 +994,13 @@ class Session:
                 config=self.config,
                 solo=self.solo,
                 timing=self.timing,
+                work_items=self.work_items,
+                halt_fn=self.halt_bau,
             )
             self.phases[4] = self.phases.get(4, 0) + 1
+            # phase-boundary checkpoint floor — a crash in Phase 5 loses at
+            # most Phase 5's work (not Phase 4's).
+            self._checkpoint(4, self.cycles, full=True)
 
             # Phase 5: Staff (the per-team manager workflow — IC
             # decomposition + IC hiring).
@@ -889,8 +1010,13 @@ class Session:
                 config=self.config,
                 solo=self.solo,
                 history=self.history,
+                work_items=self.work_items,
+                halt_fn=self.halt_bau,
             )
             self.phases[5] = self.phases.get(5, 0) + 1
+            # phase-boundary checkpoint floor — a crash in Phase 6 loses at
+            # most Phase 6's work (not Phase 5's).
+            self._checkpoint(5, self.cycles, full=True)
 
             # Phase 6: Execute (the per-IC work + self-edits + the A/B/C pod
             # triggers + the upward report). The formed pods accumulate in
@@ -902,28 +1028,49 @@ class Session:
                 pods_out=self.pods,
                 history=self.history,
                 routing_rules=self.config.get("pod_routing_rules", []),
-                artifacts_dir=self.config.get("pod_artifacts_dir", "pods/artifacts"),
-                transcripts_dir=self.config.get("pod_transcripts_dir", "pods/transcripts"),
+                artifacts_dir=paths.anchored(self.config.get(
+                    "pod_artifacts_dir", "pods/artifacts")),
+                transcripts_dir=paths.anchored(self.config.get(
+                    "pod_transcripts_dir", "pods/transcripts")),
                 ic_timeout_seconds=self.config.get("ic_timeout_seconds"),
                 config=self.config,
                 solo=self.solo,
+                work_items=self.work_items,
+                halt_fn=self.halt_bau,
             )
             dispatch_results = exec_result.reports
             self.phases[6] = self.phases.get(6, 0) + 1
+            # phase-boundary checkpoint floor — a crash in Phase 7 loses at
+            # most Phase 7's work (not Phase 6's).
+            self._checkpoint(6, self.cycles, full=True)
             # Solo (P6): record the execute + the thinking-budget remainder so
             # the dashboard can show the budget.
             self.solo.record("p6", "Phase 6: execute", self.cycles, "dispatch",
                              {"dispatches": len(dispatch_results),
                               "thinking_budget_remaining":
                                   self.thinking_budget.remaining})
+            # The governance supervisor (the consolidated safety + morality +
+            # HR supervisor) reviews every pod as it closes — the review runs
+            # inside `run_pod` (Task 2), so a pod that misbehaves is interrupted
+            # in real time (a governance_interrupt org event + the halt) rather
+            # than after the phase. No separate loop is needed here.
 
-            # A Safety/Morality halt during the work (Phases 4-6) (the only
-            # BAU halt).
+            # A halt during the work (Phases 4-6) (the only BAU halt). Now
+            # driven by the consolidated governance department (safety +
+            # morality + HR).
             if phase4_halt_fn is not None:
                 halt = phase4_halt_fn()
                 if halt:
                     self.halt_bau(halt["department"], halt["scope"], halt["reason"])
                     self.queue_user_input({"kind": "safety_morality_halt", **halt})
+                    # A real-time governance_interrupt org event (the
+                    # consolidated safety + morality + HR supervisor
+                    # interrupted the work).
+                    self.org.log_event(
+                        "governance_interrupt", None, None,
+                        {"department": halt["department"],
+                         "scope": halt["scope"],
+                         "reason": halt["reason"]})
 
             # a GLOBAL Safety/Morality halt stops work
             # before Phase 7 (evaluate) — the halt is CONSUMED, not just
@@ -943,8 +1090,12 @@ class Session:
 
             # Phase 7: evaluate (the leader checks progress against the
             # mission).
-            verdict = self._phase(7, self.cycles, self._evaluate_progress)
+            verdict = self._phase(7, self.cycles, self._evaluate_progress,
+                                  bool(dispatch_results))
             self.phases[7] = self.phases.get(7, 0) + 1
+            # phase-boundary checkpoint floor — a crash in Phase 8 loses at
+            # most Phase 8's work (not Phase 7's).
+            self._checkpoint(7, self.cycles, full=True)
 
             # the same check before Phase 8 (decide) — a
             # global halt does not run the continue/complete decision.

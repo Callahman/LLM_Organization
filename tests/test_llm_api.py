@@ -421,32 +421,60 @@ def test_malformed_shape_is_not_retried(monkeypatch):
 
 def test_low_reasoning_directs_no_thinking(monkeypatch):
     # LOW (routine work) steers the model to answer directly with no extended
-    # chain-of-thought: the system message carries the directive and the user
-    # message carries the Qwen3 /no_think marker (the thinking is what eats
-    # the generation budget and truncates the submit_output JSON).
+    # chain-of-thought: the system message carries the directive and the
+    # request carries the chat-template switch that actually suppresses the
+    # thinking (the thinking is what eats the generation budget and truncates
+    # the submit_output JSON).
+    #
+    # This used to assert a `/no_think` marker in the user message. That marker
+    # is inert on Qwen4-35B-A3B (defect D14) — probed against the live server
+    # on 2026-12-07 it was ignored in the user message (appended or prepended)
+    # and in the system message. `chat_template_kwargs.enable_thinking=False`
+    # was verified to work in the repo's real payload shape (tools mode +
+    # stream=True): reasoning_content disappears and the forced submit_output
+    # call still lands.
     seen = _install_fake_httpx(
         monkeypatch, _tool_reply({"summary": "s", "confidence": 0.9}))
     backend = OpenAIBackend(model="m", base_url="http://x/v1")
     backend.invoke(_role(), "ctx", reasoning=Reasoning.LOW)
-    messages = seen["payload"]["messages"]
+    payload = seen["payload"]
+    messages = payload["messages"]
     system = next(m for m in messages if m["role"] == "system")
     user = next(m for m in messages if m["role"] == "user")
     assert "chain-of-thought" in system["content"]  # the no-thinking directive
-    assert "/no_think" in user["content"]  # the Qwen3 native toggle
+    # The chat-template switch is what suppresses thinking now.
+    assert payload.get("chat_template_kwargs") == {"enable_thinking": False}
+    # The inert marker is gone from the user message.
+    assert "/no_think" not in user["content"]
 
 
 def test_high_reasoning_thinks_fully(monkeypatch):
     # HIGH (complex work) thinks fully: no no-thinking directive and no
-    # /no_think marker (the model's chain-of-thought is wanted).
+    # thinking-suppression switch (the model's chain-of-thought is wanted).
     seen = _install_fake_httpx(
         monkeypatch, _tool_reply({"summary": "s", "confidence": 0.9}))
     backend = OpenAIBackend(model="m", base_url="http://x/v1")
     backend.invoke(_role(), "ctx", reasoning=Reasoning.HIGH)
-    messages = seen["payload"]["messages"]
+    payload = seen["payload"]
+    messages = payload["messages"]
     system = next(m for m in messages if m["role"] == "system")
     user = next(m for m in messages if m["role"] == "user")
     assert "chain-of-thought" not in system["content"]
+    assert "chat_template_kwargs" not in payload
     assert "/no_think" not in user["content"]
+
+
+def test_medium_reasoning_keeps_thinking_on(monkeypatch):
+    # MEDIUM asks for *brief* reasoning, not none: the directive is present but
+    # the thinking-suppression switch is NOT sent (the model still thinks).
+    seen = _install_fake_httpx(
+        monkeypatch, _tool_reply({"summary": "s", "confidence": 0.9}))
+    backend = OpenAIBackend(model="m", base_url="http://x/v1")
+    backend.invoke(_role(), "ctx", reasoning=Reasoning.MEDIUM)
+    payload = seen["payload"]
+    system = next(m for m in payload["messages"] if m["role"] == "system")
+    assert "brief" in system["content"]
+    assert "chat_template_kwargs" not in payload
 
 
 # --- legacy json mode ---------------------------------------------------------
@@ -485,11 +513,16 @@ def test_fallback_to_json_content_when_tool_ignored(monkeypatch):
     assert out["confidence"] == 0.2
 
 
-def test_non_json_content_raises_visible(monkeypatch):
+def test_non_json_content_recovers_valid_envelope(monkeypatch):
+    # Fix 1: the model answered in pure prose (no tool call, no JSON) — a
+    # valid envelope is recovered (the prose as the bounded `summary`,
+    # confidence 0.0 + an `error` marker) instead of a crash.
     _install_fake_httpx(monkeypatch, _content_reply("I cannot comply."))
     backend = OpenAIBackend(model="m", base_url="http://x/v1")
-    with pytest.raises(OpenAIOutputError):
-        backend.invoke(_role(), "ctx")
+    out = backend.invoke(_role(), "ctx")
+    assert out["summary"] == "I cannot comply."
+    assert out["confidence"] == 0.0
+    assert out["error"] == "prose_not_tool_call"
 
 
 def test_malformed_tool_arguments_raise_visible(monkeypatch):
@@ -504,16 +537,37 @@ def test_malformed_tool_arguments_raise_visible(monkeypatch):
         backend.invoke(_role(), "ctx")
 
 
-def test_no_tool_call_and_no_content_raises_visible(monkeypatch):
+def test_no_tool_call_and_no_content_recovers_empty_envelope(monkeypatch):
+    # Fix 1: no tool call and no content — an empty valid envelope is
+    # recovered (empty `summary`, confidence 0.0 + an `error` marker) instead
+    # of a crash.
     _install_fake_httpx(monkeypatch, _content_reply(""))
     backend = OpenAIBackend(model="m", base_url="http://x/v1")
-    with pytest.raises(OpenAIOutputError):
-        backend.invoke(_role(), "ctx")
+    out = backend.invoke(_role(), "ctx")
+    assert out["summary"] == ""
+    assert out["confidence"] == 0.0
+    assert out["error"] == "prose_not_tool_call"
+
+
+def test_prose_recovery_is_reported(monkeypatch):
+    # Fix 3: a prose recovery is recorded in the audit trail as a distinct
+    # `prose_recovered` event (via on_call), with a distinct `error_type`, so
+    # the dashboard's errors chart can show the count of prose recoveries per
+    # run ("noisier than normal" is measurable).
+    _install_fake_httpx(monkeypatch, _content_reply("Closed: the schema change."))
+    rows = []
+    backend = OpenAIBackend(model="m", base_url="http://x/v1")
+    backend.on_call = rows.append
+    out = backend.invoke(_role(), "ctx")
+    assert out["error"] == "prose_not_tool_call"
+    assert any(r.get("outcome") == "prose_recovered" for r in rows)
+    assert any(r.get("error_type") == "prose_recovered" for r in rows)
 
 
 # --- the Phase-4 failure: a placeholder tool call + the real one -----------------
-# A known Qwen3 quirk (via KoboldCpp jinja tools) is to call the forced tool
-# TWICE in one reply — a placeholder/dummy call followed by the real one. The
+# A model quirk (observed on Qwen3 via KoboldCpp jinja tools, retained as
+# defensive handling) is to call the forced tool TWICE in one reply — a
+# placeholder/dummy call followed by the real one. The
 # two shapes it arrives in: (a) TWO tool calls with separate streaming `index`
 # values, or (b) ONE tool call whose arguments string is TWO concatenated JSON
 # documents (the "Extra data" case). The parser must return the LAST parseable

@@ -18,13 +18,15 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from org import tiers
 from org.tiers import DEVILS_ADVOCATE_ROLE
 from prompts import (
+    OUTPUT_BATCHING_RULE,
     POD_CTX_AGENDA_LABEL,
     POD_CTX_ARTIFACTS_LABEL,
     POD_CTX_HEADER_DASH,
@@ -33,10 +35,11 @@ from prompts import (
     POD_CTX_PRIOR_LABEL,
 )
 from roles.base import Role
-from runtime.llm import LLMBackend
+from runtime.llm import LLMBackend, Reasoning
 from runtime.complexity import pod_levels
 from runtime.coerce import as_str_list
 from runtime.context import bounded_assembly
+from runtime import paths
 
 
 class PodMembershipError(ValueError):
@@ -79,6 +82,16 @@ class Pod:
     # then the initiator returns a result) and is recorded in the transcript /
     # decision artifact. "execution" is the default (the existing A/B/C pods).
     kind: str = "execution"
+    # Fix 2: set to True when the pod **contained** an invoke failure (a
+    # member's speak, or the starter's agenda/close, failed and was contained —
+    # the pod completed with a safe fallback, not a crash). The failure is
+    # contained INSIDE `run_pod` (not propagated), so the caller's try/except
+    # no longer sees it; the caller (e.g. `_allot_team_caps`, `_run_contained_pod`)
+    # checks this flag to log the failure visibly (a `pod_failed` /
+    # `headcount_pod_failed` org event). `failure_reason` carries the first
+    # contained failure's description.
+    had_failure: bool = False
+    failure_reason: str = ""
 
 
 # the **default capped round count per pod kind**. Every pod runs for
@@ -205,6 +218,87 @@ def log_devils_advocate_listening(org, pod: Pod,
                "pod_members": [m.id for m in pod.members]})
 
 
+def governance_head(roles: Dict[str, Role]) -> Optional[Role]:
+    """The consolidated governance supervisor (the required ``governance``
+    department head — safety + morality + HR resourcing). ``None`` when there
+    is no governance head (e.g. a run that started before the consolidation)."""
+    for r in roles.values():
+        if getattr(r, "architype", "") == "department_head" \
+                and getattr(r, "department", "") == "governance" \
+                and getattr(r, "is_required", False):
+            return r
+    return None
+
+
+def log_governance_listening(org, pod: Pod,
+                             roles: Dict[str, Role]) -> None:
+    """Log the governance supervisor's "listening" to a pod in the audit
+    ( — visible, never silent). The governance head (the consolidated
+    safety + morality + HR supervisor) observes every pod so it can interrupt
+    on misbehavior (the existing safety/morality BAU-halt, now driven by this
+    one department). A no-op when there is no governance head (or when
+    ``org`` has no ``log_event``)."""
+    gov = governance_head(roles)
+    if gov is None:
+        return
+    log_event = getattr(org, "log_event", None)
+    if log_event is None:
+        return
+    log_event("governance_listening", gov.id, pod.id,
+              {"topic": pod.topic, "kind": pod.kind,
+               "pod_members": [m.id for m in pod.members]})
+
+
+def governance_review_pod(backend, org, pod: Pod,
+                          roles: Dict[str, Role],
+                          halt_fn: Optional[Callable[[str, str, str], None]] = None,
+                          ) -> Optional[Dict[str, Any]]:
+    """The governance supervisor's post-pod review (the consolidated safety +
+    morality + HR supervisor listens to the pod's decision and interrupts on
+    misbehavior). A bounded, low-complexity invoke of the governance head with
+    the pod's decision. If the governance head flags out-of-policy behavior, it
+    interrupts: a real-time ``governance_interrupt`` org event is logged and the
+    halt is raised (scoped or global). Returns the governance head's review
+    (a dict) or ``None`` when there is no governance head (or the review is a
+    no-op)."""
+    gov = governance_head(roles)
+    if gov is None:
+        return None
+    # The governance head's review context (the pod's decision + the pod's
+    # topic + the members).
+    ctx = (
+        "GOVERNANCE REVIEW: you are the governance supervisor (safety + "
+        "morality + HR). Listen to this pod's decision and decide whether the "
+        "behavior is out of policy. Pod topic: " + pod.topic +
+        ". Pod members: " + ", ".join(m.id for m in pod.members) +
+        ". Pod decision: " + (pod.decision or "(none)") +
+        ". If the behavior is out of policy, set `interrupt` to true, "
+        "`scope` to 'scoped' or 'global', and `reason` to a one-sentence "
+        "explanation. Otherwise set `interrupt` to false."
+    )
+    # A bounded, low-complexity invoke of the governance head.
+    try:
+        out = backend.invoke(gov, ctx, reasoning=Reasoning.LOW, phase=7)
+    except Exception as e:
+        # Visible, never silent: a governance review failure must not take down
+        # the phase.
+        print(f"[governance] review failed: {e}", file=sys.stderr)
+        return None
+    # Parse the governance head's review.
+    review = out if isinstance(out, dict) else {}
+    if review.get("interrupt"):
+        # Interrupt: log a real-time governance_interrupt org event + raise the
+        # halt (scoped or global).
+        scope = review.get("scope", "scoped")
+        reason = review.get("reason", "out-of-policy behavior")
+        org.log_event("governance_interrupt", gov.id, pod.id,
+                      {"scope": scope, "reason": reason,
+                       "pod_topic": pod.topic})
+        if halt_fn is not None:
+            halt_fn("governance", scope, reason)
+    return review
+
+
 def _pod_ctx(pod: Pod, kind: str, prior: str = "",
              budget_tokens: int = 4000) -> str:
     """Build a pod member's context. Starts with "POD" so the routing backend
@@ -229,6 +323,20 @@ def _pod_ctx(pod: Pod, kind: str, prior: str = "",
         )
     if prior:
         header_parts.append(POD_CTX_PRIOR_LABEL + prior)
+    # Fix 4: a close-step nudge (the Phase-7 crash happened on the close
+    # invoke, where the model answered in prose instead of calling the tool).
+    # Restate, right at the close, that the ONLY acceptable output is the
+    # submit_output tool call — never a 'Closed: ...' sentence.
+    if kind == "close":
+        header_parts.append(
+            "Close by calling the submit_output tool with the decision, "
+            "rationale, and open_items. Do NOT answer in plain prose or "
+            "text: a 'Closed: ...' sentence is not an acceptable output — "
+            "the tool call is the only thing that counts."
+        )
+    # The shared output-batching + completeness rule (the pod's decision is a
+    # large structured output).
+    header_parts.append(OUTPUT_BATCHING_RULE)
     agenda = "\n".join(header_parts)
     # The bounded part: the transcript entries (speak + carried_decision).
     summaries: List[Tuple[str, str]] = []
@@ -244,7 +352,9 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
             transcripts_dir: Optional[str] = None,
             pod_wall_clock_seconds: float = 600.0,
             budget_tokens: int = 4000,
-            phase: int = 4) -> Pod:
+            phase: int = 4,
+            org: Optional[Any] = None,
+            halt_fn: Optional[Callable[[str, str, str], None]] = None) -> Pod:
     """Run a pod's conversation:
 
     1. the **starter** sets the agenda (it manages the conversation);
@@ -252,6 +362,13 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
        is a **deadlock** and closes the pod; a round with **disagreement**
        (conflicting recommendations) uses "thinking" (HIGH);
     3. the **starter** always closes, producing the decision.
+
+    **Governance (Task 2):** when ``org`` is supplied, the consolidated
+    governance supervisor (safety + morality + HR) **listens** to the pod's
+    decision as soon as the pod closes and **interrupts** on out-of-policy
+    behavior (a real-time ``governance_interrupt`` org event + the halt, scoped
+    or global, via ``halt_fn``). A no-op when ``org`` is not supplied (the pod
+    is run outside a session, e.g. a unit test).
 
     ** (capped iterations):** the round count is **capped** — if
     ``max_rounds`` is not given, it defaults to the pod's **kind**
@@ -274,14 +391,31 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
     # bumped into a member).
     originator_level, member_level = pod_levels(phase, pod.starter, pod.members)
     # 1. The starter (originator) sets the agenda.
-    out = backend.invoke(pod.starter,
-                         _pod_ctx(pod, "agenda", budget_tokens=budget_tokens),
-                         reasoning=originator_level, phase=phase)
-    pod.agenda = str(out.get("agenda", ""))
-    pod.transcript.append({
-        "kind": "agenda", "role": pod.starter.id,
-        "summary": str(out.get("summary", "")),
-    })
+    # Fix 2: an agenda invoke failure is visible, never fatal (a visible note
+    # in the transcript + the pod continues with an empty agenda) — the same
+    # "a visible note + a safe fallback, never a crash" pattern the codebase
+    # uses elsewhere (governance_review_pod, _devils_advocate_verdict).
+    try:
+        out = backend.invoke(pod.starter,
+                             _pod_ctx(pod, "agenda",
+                                      budget_tokens=budget_tokens),
+                             reasoning=originator_level, phase=phase)
+    except Exception as e:
+        pod.agenda = ""
+        # Fix 2: surface the contained failure to the caller (it is not
+        # propagated out of run_pod, so the caller checks this flag).
+        pod.had_failure = True
+        pod.failure_reason = f"agenda invoke failed: {type(e).__name__}: {e}"
+        pod.transcript.append({
+            "kind": "invoke_failed", "role": pod.starter.id,
+            "summary": f"agenda invoke failed: {type(e).__name__}: {e}",
+        })
+    else:
+        pod.agenda = str(out.get("agenda", ""))
+        pod.transcript.append({
+            "kind": "agenda", "role": pod.starter.id,
+            "summary": str(out.get("summary", "")),
+        })
     if transcripts_dir:
         write_transcripts(pod, transcripts_dir)
 
@@ -299,9 +433,28 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
             break
         this_round: List[tuple] = []
         for member in pod.members:
-            out = backend.invoke(member,
-                                 _pod_ctx(pod, "speak", budget_tokens=budget_tokens),
-                                 reasoning=member_level, phase=phase)
+            # Fix 2: a speak invoke failure is visible, never fatal (a visible
+            # note in the transcript + the member's turn is skipped with an
+            # empty summary, so the round + deadlock detection still proceed).
+            try:
+                out = backend.invoke(member,
+                                     _pod_ctx(pod, "speak",
+                                              budget_tokens=budget_tokens),
+                                     reasoning=member_level, phase=phase)
+            except Exception as e:
+                # Fix 2: surface the contained failure to the caller (it is not
+                # propagated out of run_pod, so the caller checks this flag).
+                # Preserve the first contained failure's description.
+                pod.had_failure = True
+                if not pod.failure_reason:
+                    pod.failure_reason = (
+                        f"speak invoke failed: {type(e).__name__}: {e}")
+                pod.transcript.append({
+                    "kind": "invoke_failed", "role": member.id, "round": round,
+                    "summary": f"speak invoke failed: {type(e).__name__}: {e}",
+                })
+                this_round.append((member.id, ""))
+                continue
             summary = str(out.get("summary", ""))
             this_round.append((member.id, summary))
             pod.transcript.append({
@@ -318,18 +471,48 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
 
     # 3. The starter (originator) always closes, producing the decision — at
     # `originator_level` (one level higher than the members).
-    out = backend.invoke(pod.starter,
-                         _pod_ctx(pod, "close", budget_tokens=budget_tokens),
-                         reasoning=originator_level, phase=phase)
-    pod.decision = str(out.get("decision", ""))
-    pod.rationale = str(out.get("rationale", ""))
-    pod.open_items = as_str_list(out.get("open_items", []))
-    if not pod.closed_reason:
-        pod.closed_reason = "closed by starter"
-    pod.transcript.append({
-        "kind": "close", "role": pod.starter.id, "decision": pod.decision,
-        "rationale": pod.rationale, "open_items": pod.open_items,
-    })
+    # Fix 2: a close invoke failure is visible, never fatal (a visible note in
+    # the transcript + the pod closes with a low-confidence, empty decision so
+    # the (partial) decision can still be carried up the line — the pod
+    # terminates instead of taking down the whole session).
+    try:
+        out = backend.invoke(pod.starter,
+                             _pod_ctx(pod, "close",
+                                      budget_tokens=budget_tokens),
+                             reasoning=originator_level, phase=phase)
+    except Exception as e:
+        pod.decision = ""
+        pod.rationale = f"close failed: {type(e).__name__}: {e}"
+        pod.open_items = []
+        pod.closed_reason = f"close failed: {type(e).__name__}"
+        # Fix 2: surface the contained failure to the caller (it is not
+        # propagated out of run_pod, so the caller checks this flag). Preserve
+        # the first contained failure's description.
+        pod.had_failure = True
+        if not pod.failure_reason:
+            pod.failure_reason = f"close invoke failed: {type(e).__name__}: {e}"
+        pod.transcript.append({
+            "kind": "invoke_failed", "role": pod.starter.id,
+            "decision": pod.decision, "rationale": pod.rationale,
+            "open_items": pod.open_items,
+        })
+    else:
+        pod.decision = str(out.get("decision", ""))
+        pod.rationale = str(out.get("rationale", ""))
+        pod.open_items = as_str_list(out.get("open_items", []))
+        if not pod.closed_reason:
+            pod.closed_reason = "closed by starter"
+        pod.transcript.append({
+            "kind": "close", "role": pod.starter.id, "decision": pod.decision,
+            "rationale": pod.rationale, "open_items": pod.open_items,
+        })
+    # Governance (Task 2): after the pod closes, the consolidated governance
+    # supervisor (safety + morality + HR) listens to the pod's decision and
+    # interrupts on out-of-policy behavior (a real-time governance_interrupt
+    # org event + the halt). A no-op when `org` is not supplied.
+    if org is not None:
+        log_governance_listening(org, pod, org.roles)
+        governance_review_pod(backend, org, pod, org.roles, halt_fn=halt_fn)
     return pod
 
 
@@ -367,6 +550,7 @@ def write_transcripts(pod: Pod, transcripts_dir: str = "pods/transcripts") -> st
     (human). Returns `base` (the path without extension). The file name is
     sanitized (``_safe_pod_filename``) so a pod id containing a `/` does not
     create a subdirectory."""
+    transcripts_dir = paths.anchored(transcripts_dir)
     os.makedirs(transcripts_dir, exist_ok=True)
     base = os.path.join(transcripts_dir, _safe_pod_filename(pod.id))
     with open(base + ".jsonl", "w", encoding="utf-8") as f:
@@ -407,6 +591,7 @@ def write_decision_artifact(pod: Pod, artifacts_dir: str = "pods/artifacts") -> 
     """Write the pod's **decision artifact** to `<base>.json` (machine) and
     `<base>.md` (human). This is what a chained pod carries up the line.
     Returns `base` (the path without extension)."""
+    artifacts_dir = paths.anchored(artifacts_dir)
     os.makedirs(artifacts_dir, exist_ok=True)
     base = os.path.join(artifacts_dir, _safe_pod_filename(pod.id))
     artifact = {
@@ -481,7 +666,11 @@ class SoloTracker:
     def __init__(self, leader: Role,
                  transcripts_dir: Optional[str] = "pods/transcripts"):
         self.leader = leader  # the default role (the leader, for backward compat)
-        self.transcripts_dir = transcripts_dir
+        # Anchor at construction (call time, not import time) so the fixture's
+        # PROJECT_ROOT repoint applies; None stays None (memory-only mode).
+        self.transcripts_dir = (
+            paths.anchored(transcripts_dir) if transcripts_dir else None
+        )
         self.pods: Dict[str, Pod] = {}  # keyed by (role.id, activity)
 
     def _key(self, role: Role, activity: str) -> str:

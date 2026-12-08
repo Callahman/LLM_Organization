@@ -100,6 +100,28 @@ function drawLegend(ctx, series, w) {
   }
 }
 
+/* Shared canvas draw helpers (Story 3.1e): the axis frame + y-tick labels that
+ * drawTimeSeries and drawBars both need. Extracted so the two charts stay in
+ * sync and the duplicated boilerplate lives in one place. */
+function drawAxisFrame(ctx, padL, padT, iw, ih) {
+  ctx.strokeStyle = '#2a3247';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT);
+  ctx.lineTo(padL, padT + ih);
+  ctx.lineTo(padL + iw, padT + ih);
+  ctx.stroke();
+}
+function drawYTicks(ctx, maxV, Y, padL, fmt) {
+  ctx.fillStyle = '#5c677d';
+  ctx.font = '10px sans-serif';
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 3; i++) {
+    const v = maxV * i / 3;
+    ctx.fillText(fmt(v), padL - 4, Y(v) + 3);
+  }
+}
+
 /* Draw cumulative time series — stacked areas or overlaid lines.
  * series: [{label, color, points: [{t, v}]}] with v cumulative. */
 function drawTimeSeries(canvas, series, stacked, emptyMsg) {
@@ -168,20 +190,8 @@ function drawTimeSeries(canvas, series, stacked, emptyMsg) {
   const Y = (v) => padT + ih - (v / maxV) * ih;
 
   // axes + ticks
-  ctx.strokeStyle = '#2a3247';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(padL, padT);
-  ctx.lineTo(padL, padT + ih);
-  ctx.lineTo(padL + iw, padT + ih);
-  ctx.stroke();
-  ctx.fillStyle = '#5c677d';
-  ctx.font = '10px sans-serif';
-  ctx.textAlign = 'right';
-  for (let i = 0; i <= 3; i++) {
-    const v = maxV * i / 3;
-    ctx.fillText(String(Math.round(v)), padL - 4, Y(v) + 3);
-  }
+  drawAxisFrame(ctx, padL, padT, iw, ih);
+  drawYTicks(ctx, maxV, Y, padL, (v) => String(Math.round(v)));
   ctx.textAlign = 'center';
   for (let i = 0; i <= 3; i++) {
     const t = t0 + (t1 - t0) * i / 3;
@@ -252,20 +262,8 @@ function drawBars(canvas, groups) {
   const totals = groups.map((g) => g.segments.reduce((a, s) => a + s.v, 0));
   const maxV = Math.max(1, ...totals);
   const Y = (v) => padT + ih - (v / maxV) * ih;
-  ctx.strokeStyle = '#2a3247';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(padL, padT);
-  ctx.lineTo(padL, padT + ih);
-  ctx.lineTo(padL + iw, padT + ih);
-  ctx.stroke();
-  ctx.fillStyle = '#5c677d';
-  ctx.font = '10px sans-serif';
-  ctx.textAlign = 'right';
-  for (let i = 0; i <= 3; i++) {
-    const v = maxV * i / 3;
-    ctx.fillText(fmtDur(v), padL - 4, Y(v) + 3);
-  }
+  drawAxisFrame(ctx, padL, padT, iw, ih);
+  drawYTicks(ctx, maxV, Y, padL, fmtDur);
   const bw = Math.min(40, (iw / groups.length) * 0.6);
   // Record the segment rectangles for hover hit-testing (the tooltip).
   const hits = [];
@@ -384,6 +382,28 @@ function buildNetHeadcountSeries(events) {
   });
 }
 
+// The headcount series (from `headcount.jsonl` — the actual source, not the
+// agents events). Accumulates the per-department net headcount from each
+// entry's `{ts, event, department}` (`event === "fire" ? -1 : 1`, clamped at
+// 0). Same shape as `buildNetHeadcountSeries`, but driven by the headcount
+// log's `event` field (not the agents events' `delta`).
+function buildHeadcountSeries(entries) {
+  const map = {};
+  for (const e of entries) {
+    const k = e.department || 'leadership';
+    const d = e.event === 'fire' ? -1 : 1;
+    (map[k] = map[k] || []).push({ t: e.ts, d });
+  }
+  return Object.keys(map).sort().map((k, i) => {
+    let v = 0;
+    const points = map[k].map((p) => {
+      v = Math.max(0, v + p.d);
+      return { t: p.t, v };
+    });
+    return { label: k, color: PALETTE[i % PALETTE.length], points };
+  });
+}
+
 // item 10: the code volume over time — total lines of code by file type,
 // cumulative (accumulating the applied writes' physical line counts,
 // segmented by file type).
@@ -473,7 +493,12 @@ function renderMonitor() {
   pane.innerHTML = '';
   const head = document.createElement('div');
   head.className = 'pod-head';
-  head.textContent = 'pod ' + p.id;
+  // B ("moving vs stuck"): "pod {id} — updated Xs ago" (a long-stale active
+  // pod is visibly stuck). The age is computed from the pod's `updated_age`
+  // field (seconds since the transcript last changed).
+  const podAge = Math.round(p.updated_age || 0);
+  head.textContent = 'pod ' + p.id + ' — updated ' + podAge + 's ago'
+    + (podAge > 60 ? ' (stale)' : '');
   pane.appendChild(head);
   for (const e of p.entries) {
     const div = document.createElement('div');
@@ -608,9 +633,10 @@ function renderAgentsChart() {
   // (the net headcount over time — the final value per department = the
   // current headcount the headcount chips show). This answers "how large is
   // the org, and which departments make up a majority of the headcount".
+  // Built from `headcount.jsonl` (the actual source), not the agents events.
   drawTimeSeries(
     $('chart-agents'),
-    buildNetHeadcountSeries(state.agents.events),
+    buildHeadcountSeries(state.headcount || []),
     true, 'no hires yet');
 }
 
@@ -690,9 +716,19 @@ function renderLevelChips() {
 function renderHeadcountChips() {
   const el = $('headcount-chips');
   if (!el || !state) return;
-  const byDept = state.agents.by_department || {};
+  // Compute the current total + per-department headcount from
+  // `headcount.jsonl` (the latest accumulation of the hire/fire deltas — the
+  // actual source), not the agents snapshot's `by_department`.
+  const byDept = {};
+  for (const e of (state.headcount || [])) {
+    const k = e.department || 'leadership';
+    const d = e.event === 'fire' ? -1 : 1;
+    byDept[k] = Math.max(0, (byDept[k] || 0) + d);
+  }
+  let total = 0;
+  for (const n of Object.values(byDept)) total += n;
   const depts = Object.keys(byDept).sort();
-  el.innerHTML = 'total ' + state.agents.total + ' · ' + depts.map(
+  el.innerHTML = 'total ' + total + ' · ' + depts.map(
     (d) => d + ' ' + byDept[d]).join(' · ');
 }
 
@@ -825,6 +861,34 @@ function renderOrgFlowPanel() {
     const cls = ph < current ? 'done' : (ph === current ? 'current' : 'todo');
     return '<span class="org-step org-step-' + cls + '">' + ph + '</span>';
   }).join('<span class="org-step-sep">→</span>');
+  // B ("moving vs stuck"): "phase N for Xs" (seconds since the current phase
+  // started) + "last invocation Xs ago" (a stale phase is visibly stuck). The
+  // phase-age line sits right under the stepper so the user sees at a glance
+  // whether the phase is moving or stuck.
+  const phaseElapsed = Math.round(flow.current_phase_elapsed || 0);
+  const invAge = Math.round(flow.last_invocation_age || 0);
+  const phaseAgeLine =
+    '<div class="org-phase-age">' +
+    '<span class="org-phase-elapsed">phase ' + current + ' for ' +
+    phaseElapsed + 's</span>' +
+    '<span class="org-inv-age' + (invAge > 60 ? ' stale' : '') +
+    '">last invocation ' + invAge + 's ago</span>' +
+    '</div>';
+  // D ("in-progress iteration values"): the partial phase durations for the
+  // current cycle (the phases that have started but not finished). The cycle
+  // is slow, so the partial durations are the most useful signal — show them
+  // as a compact line (e.g. "in-progress: p1 12s · p2 45s · p3 8s (running)").
+  const durations = flow.phase_durations || {};
+  const durParts = Object.keys(durations)
+    .map(Number).sort((a, b) => a - b)
+    .map((ph) => {
+      const s = Math.round(durations[ph]);
+      return 'p' + ph + ' ' + s + 's' + (ph === current ? ' (running)' : '');
+    });
+  const inProgressLine = durParts.length
+    ? '<div class="org-in-progress">in-progress: ' +
+      durParts.join(' · ') + '</div>'
+    : '';
   // The active roles in the current phase (with their task from the agenda).
   const roles = flow.active_roles || [];
   const roleRows = roles.length
@@ -851,6 +915,8 @@ function renderOrgFlowPanel() {
     '</div>').join('');
   el.innerHTML =
     '<div class="org-stepper">' + steps + '</div>' +
+    phaseAgeLine +
+    inProgressLine +
     '<div class="org-cycle">cycle ' + cycle + ' · phase ' + current + '</div>' +
     (cycleRows ? '<div class="org-cycle-history">' + cycleRows + '</div>' : '') +
     '<div class="org-roles">' + roleRows + '</div>';
@@ -877,11 +943,12 @@ function render() {
   // A6: staleness gauge — seconds since the last stream chunk, warning past
   // a threshold (the model has been silent for a while).
   renderPanel('staleness', [state.last_stream_ts, state.ts], renderStaleness);
-  // A5: current headcount per department (number chips).
-  renderPanel('headcount', state.agents.by_department, renderHeadcountChips);
-  // item 4: the agents chart (the current active headcount per department —
-  // the net headcount over time).
-  renderPanel('agents-chart', state.agents.events, renderAgentsChart);
+  // A5: current headcount per department (number chips) — built from
+  // `headcount.jsonl` (the actual source).
+  renderPanel('headcount', state.headcount, renderHeadcountChips);
+  // item 4: the headcount chart (the net headcount over time per department)
+  // — built from `headcount.jsonl` (the actual source).
+  renderPanel('agents-chart', state.headcount, renderAgentsChart);
   // Role hierarchy levels: the current counts per level (chips + roster).
   renderPanel('level-chips',
     [state.agents.by_level, state.agents.roles], renderLevelChips);

@@ -254,7 +254,7 @@ def _efficiency_org(tmp_path):
 
 
 def test_process_efficiency_reassign_moves_team_and_logs(tmp_path):
-    from runtime.dispatch import _process_efficiency
+    from runtime.dispatch_common import _process_efficiency
     org, leader = _efficiency_org(tmp_path)
     _process_efficiency(
         org, leader,
@@ -272,7 +272,7 @@ def test_process_efficiency_reassign_moves_team_and_logs(tmp_path):
 
 
 def test_process_efficiency_report_logs_only(tmp_path):
-    from runtime.dispatch import _process_efficiency
+    from runtime.dispatch_common import _process_efficiency
     org, leader = _efficiency_org(tmp_path)
     _process_efficiency(
         org, leader,
@@ -287,7 +287,7 @@ def test_process_efficiency_report_logs_only(tmp_path):
 
 
 def test_process_efficiency_fire_cascades(tmp_path):
-    from runtime.dispatch import _process_efficiency
+    from runtime.dispatch_common import _process_efficiency
     org, leader = _efficiency_org(tmp_path)
     approver_fn = lambda approver_type, action, target: {
         "decision": "approve", "rationale": "ok"}

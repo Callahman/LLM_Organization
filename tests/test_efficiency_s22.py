@@ -237,7 +237,7 @@ class _FakeBackend:
 
 
 def test_run_automation_writes_script_and_fires_ic(tmp_path):
-    from runtime.dispatch import run_automation
+    from runtime.dispatch_common import run_automation
     org, leader = _automation_org(tmp_path)
     backend = _FakeBackend()
     # A 3-arg approver that approves the hire + the fire.
@@ -263,7 +263,7 @@ def test_run_automation_writes_script_and_fires_ic(tmp_path):
 
 
 def test_run_automation_slug():
-    from runtime.dispatch import _automation_slug
+    from runtime.dispatch_common import _automation_slug
     # Non-alphanumeric chars become dashes; consecutive dashes collapse.
     assert _automation_slug("Send Daily Report!") == "send-daily-report"
     assert _automation_slug("  a__b  c  ") == "a-b-c"

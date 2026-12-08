@@ -20,7 +20,7 @@ The shared helpers live in ``runtime/dispatch_common.py``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from roles.base import Role
 from runtime.org import OrgState, fire
@@ -33,11 +33,15 @@ from runtime.pods import (
     log_devils_advocate_listening,
 )
 from runtime.plan import PlanResult
+from runtime.checkpoint import WorkItemTracker
+from runtime import paths
 from runtime.dispatch_common import (
     _manager_ctx,
     _decomposition_list,
+    _invoke_decomposition,
     _ensure_role,
     _run_contained_pod,
+    safe_form_pod,
 )
 
 
@@ -83,10 +87,17 @@ def run_staff(
     config: Optional[Dict[str, Any]] = None,
     solo: Optional[SoloTracker] = None,
     history: Optional[HistoryStore] = None,
+    work_items: Optional[WorkItemTracker] = None,
+    halt_fn: Optional[Callable[[str, str, str], None]] = None,
 ) -> StaffResult:
     """Run Phase 5 (Staff): the per-team manager workflow (IC decomposition +
     IC hiring). Consumes the ``PlanResult`` from Phase 4 (Plan) and returns a
     ``StaffResult`` for Phase 6 (Execute) to consume.
+
+    ``work_items`` (optional) is the session's work-item tracker; when supplied,
+    each team is marked started/completed in the per-team loop so a crash
+    mid-phase checkpoints the completed teams (exact next-role resumption skips
+    them on resume).
 
     ``approver_fn`` (optional) lets the staff hire the ICs it decomposes onto
     when they don't exist yet (the managers->ICs chain); without it, the staff
@@ -99,6 +110,19 @@ def run_staff(
         head = dept["head"]
         teams: List[Dict[str, Any]] = []
         for t_obj in dept["team_objectives"]:
+            # work-item checkpointing — the team's stable key (the manager id,
+            # or the head-directed ic_id when there is no manager). Marked
+            # started/completed so a crash mid-team checkpoints the completed
+            # teams (on resume, completed teams are skipped).
+            team_key = t_obj.get("manager_id") or t_obj.get("ic_id") or ""
+            # work-item checkpointing — skip this team if it is already
+            # completed (a resume from a checkpoint). Its ICs are already
+            # hired (on disk), so re-running it would only duplicate work.
+            if work_items is not None and team_key \
+                    and work_items.is_completed(5, team_key):
+                continue
+            if work_items is not None and team_key:
+                work_items.mark_started(5, team_key, "team")
             manager = org.get(t_obj.get("manager_id", ""))
             if manager is not None:
                 # the **head+manager clarification pod** (per team) —
@@ -107,23 +131,26 @@ def run_staff(
                 # IC tasks reflect the clarified team mission), and is
                 # **contained** (a pod failure is logged, never takes down the
                 # phase).
-                pod = form_pod(
+                pod = safe_form_pod(
                     org.roles, head.id, [head.id, manager.id],
                     f"Clarify the team's mission (team "
                     f"{t_obj.get('team') or manager.team})",
                     kind="clarification",
+                    org=org, backend=backend, initiator=head, phase=5,
                 )
-                # the devil's advocate "listens" to the head+manager
-                # clarification pod (the head is a member — visible, never
-                # silent).
-                log_devils_advocate_listening(org, pod, org.roles)
-                _run_contained_pod(backend, org, pod,
-                                   max_rounds=(config or {}).get(
-                                       "clarification_pod_rounds"),
-                                   transcripts_dir=(config or {}).get(
-                                       "pod_transcripts_dir",
-                                       "pods/transcripts"),
-                                   phase=5)
+                if pod is not None:
+                    # the devil's advocate "listens" to the head+manager
+                    # clarification pod (the head is a member — visible, never
+                    # silent).
+                    log_devils_advocate_listening(org, pod, org.roles)
+                    _run_contained_pod(backend, org, pod,
+                                       max_rounds=(config or {}).get(
+                                           "clarification_pod_rounds"),
+                                       transcripts_dir=paths.anchored(
+                                           (config or {}).get(
+                                               "pod_transcripts_dir",
+                                               "pods/transcripts")),
+                                       phase=5, halt_fn=halt_fn)
                 # Manager branch: the manager decomposes its team objective
                 # into IC tasks (invoked with the department POLICY + the
                 # bounded mission digest + the clarification pod's outcome
@@ -139,15 +166,15 @@ def run_staff(
                     manager, t_obj.get("objective", ""),
                     policy=head_policies.get(head.id, {}).get("policy", ""),
                     digest=digest,
-                    clarification=pod.decision or "")
+                    clarification=(pod.decision if pod else ""))
                 if existing_ics:
                     mgr_ctx += (
                         f" EXISTING ICs in your team (REUSE them — name each "
                         f"one in `ic_tasks` with its task, or it will be "
                         f"fired as unused; do NOT invent a new id for work an "
                         f"existing IC can do): {', '.join(existing_ics)}.")
-                mgr_out = backend.invoke(
-                    manager, mgr_ctx,
+                mgr_out = _invoke_decomposition(
+                    backend, manager, mgr_ctx,
                     reasoning=classify_complexity(5, manager, {}), phase=5)
                 ic_tasks = _decomposition_list(mgr_out, "ic_tasks")
                 # Solo (P4, manager): record the manager's decomposition
@@ -198,7 +225,6 @@ def run_staff(
                         _ensure_role(
                             org, manager, ic_id, "ic",
                             manager.department, manager.team, approver_fn,
-                            direct_ic_cap=(config or {}).get("direct_ic_cap", 3),
                             backend=backend, phase=5,
                             history=history,
                         )
@@ -289,8 +315,6 @@ def run_staff(
                             _ensure_role(
                                 org, head, ic_id, "ic",
                                 head.department, team, approver_fn,
-                                direct_ic_cap=(config or {}).get(
-                                    "direct_ic_cap", 3),
                                 backend=backend, phase=5,
                                 history=history,
                             )
@@ -303,6 +327,9 @@ def run_staff(
                          "task": t_obj.get("objective", "")},
                     ],
                 })
+            # work-item checkpointing — mark this team completed.
+            if work_items is not None and team_key:
+                work_items.mark_completed(5, team_key)
         departments.append({
             "head": head,
             "objective": dept["objective"],

@@ -71,13 +71,16 @@ def _intake():
                         confidence=0.9)
 
 
-def _session_with_da(tmp_path, da_verdict, leader_decision, include_da=True):
+def _session_with_da(tmp_path, isolated_session_config, da_verdict,
+                     leader_decision, include_da=True):
     """A Session with a scripted devil's advocate verdict (Phase 7) + leader
     decision (Phase 8). The DA role + a department head are added to the org
     (``include_da=False`` builds the org without the role — the missing-role
     case)."""
     backend = StubBackend()
-    session = Session(backend, make_leader(), history_dir=str(tmp_path))
+    session = Session(backend, make_leader(),
+                      config=isolated_session_config(),
+                      history_dir=str(tmp_path))
     backend.set_script(DEVILS_ADVOCATE_ROLE,
                        [{"verdict": da_verdict, "findings": "..."}])
     backend.set_script("leader", [{"verdict": leader_decision}])
@@ -202,10 +205,11 @@ def test_log_devils_advocate_listening_records_event(tmp_path):
 
 # --- A4: the Phase-7 verdict ------------------------------------------------
 
-def test_phase7_verdict_returned(tmp_path):
+def test_phase7_verdict_returned(tmp_path, isolated_session_config):
     """Phase 7: the role's gut check returns a `clean` verdict — it is stored
     on `session.da_verdict` and logged to the audit."""
-    session = _session_with_da(tmp_path, "clean", "complete")
+    session = _session_with_da(tmp_path, isolated_session_config,
+                               "clean", "complete")
     verdict = session._devils_advocate_verdict({"verdict": "complete"}, [])
     assert verdict == "clean"
     assert session.da_verdict == "clean"
@@ -213,21 +217,23 @@ def test_phase7_verdict_returned(tmp_path):
                for e in session.org.events)
 
 
-def test_phase7_flag_verdict_returned(tmp_path):
+def test_phase7_flag_verdict_returned(tmp_path, isolated_session_config):
     """Phase 7: the role raises concerns — the verdict starts with `flag`
     (fabrication / hallucination / low-quality outcomes / immoral actions)."""
     flag = "flag: fabrication in the ETL output"
-    session = _session_with_da(tmp_path, flag, "complete")
+    session = _session_with_da(tmp_path, isolated_session_config,
+                               flag, "complete")
     verdict = session._devils_advocate_verdict({"verdict": "complete"}, [])
     assert verdict.startswith("flag")
     assert session.da_verdict == flag
 
 
-def test_phase7_missing_role_returns_none(tmp_path):
+def test_phase7_missing_role_returns_none(tmp_path, isolated_session_config):
     """Phase 7: the role is missing from the org — the gut check is skipped
     (contained), `session.da_verdict` is None, and the miss is logged
     (visible, never silent)."""
-    session = _session_with_da(tmp_path, "clean", "complete", include_da=False)
+    session = _session_with_da(tmp_path, isolated_session_config,
+                               "clean", "complete", include_da=False)
     verdict = session._devils_advocate_verdict({"verdict": "complete"}, [])
     assert verdict is None
     assert session.da_verdict is None
@@ -237,11 +243,12 @@ def test_phase7_missing_role_returns_none(tmp_path):
 
 # --- A5: the Phase-8 consequence --------------------------------------------
 
-def test_phase8_flag_blocks_stop(tmp_path):
+def test_phase8_flag_blocks_stop(tmp_path, isolated_session_config):
     """Phase 8: a `flag` **blocks a stop** — even when the leader decides
     `complete`, the status is forced to `continue` (re-check the flagged
     outcomes). The flag is surfaced to the evaluation + the audit."""
-    session = _session_with_da(tmp_path, "flag: low-quality ETL", "complete")
+    session = _session_with_da(tmp_path, isolated_session_config,
+                               "flag: low-quality ETL", "complete")
     session.da_verdict = "flag: low-quality ETL"
     evaluation, status = session._decide(
         _intake(), _mission(),
@@ -257,11 +264,13 @@ def test_phase8_flag_blocks_stop(tmp_path):
                for e in session.org.events)
 
 
-def test_phase8_clean_verdict_does_not_block_stop(tmp_path):
+def test_phase8_clean_verdict_does_not_block_stop(tmp_path,
+                                                  isolated_session_config):
     """Phase 8: a `clean` verdict does not block the stop — the leader's
     `complete` decision proceeds (the status is `complete`, no flag in the
     evaluation)."""
-    session = _session_with_da(tmp_path, "clean", "complete")
+    session = _session_with_da(tmp_path, isolated_session_config,
+                               "clean", "complete")
     session.da_verdict = "clean"
     evaluation, status = session._decide(
         _intake(), _mission(),
@@ -274,14 +283,16 @@ def test_phase8_clean_verdict_does_not_block_stop(tmp_path):
 
 # --- A6: the reporting pods skip the role -----------------------------------
 
-def test_reporting_pod_skip_devils_advocate(tmp_path):
+def test_reporting_pod_skip_devils_advocate(tmp_path, isolated_session_config):
     """The **reporting pods** (Phase 7) skip the role — it is a special
     red-team auditor (an ic reporting to the leader), not a normal ic/manager
     direct report. Had it not been skipped, its ic→leader reporting pod would
     span 3 tiers (leader=0, ic=3) and violate the <=1 tier-spread bound (a
     `PodMembershipError`)."""
     backend = StubBackend()
-    session = Session(backend, make_leader(), history_dir=str(tmp_path))
+    session = Session(backend, make_leader(),
+                      config=isolated_session_config(),
+                      history_dir=str(tmp_path))
     session.org.add_role(_da_role())
     session.org.add_role(_head("head_analytics", "analytics"))
     # The leader + head are invoked by the head→leader reporting pod (agenda /
