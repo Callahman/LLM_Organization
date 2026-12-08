@@ -46,7 +46,7 @@ here.
 Get-ChildItem
 ```
 
-You should see `README.md`, `SETUP.md`, `ADDRESSING_ISSUES.md`,
+You should see `README.md`, `SETUP.md`,
 `requirements.txt`, `.env.example`, `run_session.py`, `reset_org.py`,
 `run_org.bat`, `verify_work.py`, `conftest.py`, and the `runtime/`, `org/`,
 `roles/`, `prompts/`, `tests/`, `departments/`, `observability/` directories

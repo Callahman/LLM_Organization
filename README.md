@@ -6,8 +6,7 @@ execute → evaluate → decide, produces a coherent, **auditable** record of
 work — with strict visibility/communication/pod invariants enforced by
 construction.
 
-The initial setup and deployment steps (on your machine) are in `SETUP.md`;
-the open issues and their implementation plans are in `ADDRESSING_ISSUES.md`.
+The initial setup and deployment steps (on your machine) are in `SETUP.md`.
 
 ## The pipeline (Phases 1–8)
 
@@ -195,8 +194,6 @@ verify_work.py        post-run verification
 requirements.txt      third-party deps (core is stdlib-only)
 .env.example          configuration template
 SETUP.md              setup & deployment steps
-ADDRESSING_ISSUES.md  open issues + implementation plans
-AUDIT_REPORT.md       the repo audit: final summary, metrics, defect log
 ```
 
 Six directories carry a `README.md` — `org/`, `roles/`, `runtime/`, `prompts/`,
