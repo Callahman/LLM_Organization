@@ -106,7 +106,7 @@ MISSION_DEPARTMENTS = (
     "per-department caps are allotted later, in PHASE 3, under a different "
     "key, `department_caps`. Propose the OPERATIONAL departments that will "
     "do the mission's work (derived from the purpose/scope), in ADDITION to "
-    "the governance departments (hr, safety, morality)."
+    "the required governance department."
 )
 
 # ---------------------------------------------------------------------------
@@ -126,8 +126,8 @@ BOOTSTRAP_INSTRUCTION = (
     "work — derive them from the mission's purpose / scope / "
     "org-recommendation section (the workstreams the mission names, e.g. "
     "income/operations, data, ml/compute, finance/reporting) — in "
-    "ADDITION to the required governance departments (hr, safety, "
-    "morality, which must also be included). The list must NOT be empty "
+    "ADDITION to the required governance department (which must also be "
+    "included). The list must NOT be empty "
     "and must NOT contain only the required departments: without "
     "operational heads, Phase 4 cannot dispatch any work."
 )

@@ -13,8 +13,9 @@
   ``collaboration_pod_rounds``; the IC then **retries** its work with the
   pod's outcome. A no-``collaborate`` IC forms no collaboration pod.
 
-These tests drive the production ``dispatch`` (``runtime.dispatch``) with a
-``StubBackend`` so the pod formation is verified exactly as the code runs it.
+These tests drive the Phase 4-6 sequence (``dispatch`` in
+``runtime.dispatch_common``) with a ``StubBackend`` so the pod formation is
+verified exactly as the code runs it.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from roles.base import Role
 from roles.leader import make_leader
 from runtime.llm import StubBackend
 from runtime.org import OrgState
-from runtime.dispatch import dispatch
+from runtime.dispatch_common import dispatch
 from runtime.pods import POD_KIND_DEFAULT_ROUNDS
 
 

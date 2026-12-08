@@ -15,29 +15,40 @@ pytest-cache-files-*/
 pytest_basetemp_*/
 .mypy_cache/
 
-# generated state (audit trail, archives, runtime artifacts) — ignore the
-# contents, keep the directory markers. (A `dir/` pattern excludes the whole
-# directory, so a `!**/.gitkeep` re-include inside it would never apply; the
-# `dir/*` + `!dir/.gitkeep` form is required.)
-history/*
-!history/.gitkeep
-archives/*
-!archives/.gitkeep
-state/role_memory/*
-!state/role_memory/.gitkeep
-state/org_chart.json
-state/checkpoint.json
-# The mission markdown is generated state (written by the Phase 2 mission
-# flow; a revisit run loads it).
+# --- Directories the code spawns at runtime ---------------------------------
+#
+# Every directory below is created on demand by the pipeline with
+# `os.makedirs(..., exist_ok=True)`, so **a fresh clone does not ship them**
+# and does not need to. They are ignored wholesale rather than via the old
+# `dir/*` + `!dir/.gitkeep` marker form: shipping a marker made the clone look
+# like it contained state, and (for `state/mission_draft.md`) made generated
+# data visible in `git status` and committable — which is how defect D1 became
+# able to destroy user data.
+#
+#   history/            runtime/history.py:73   (audit trail + archives)
+#   archives/           runtime/history.py:74
+#   state/              runtime/intake.py:177   (org chart, checkpoint,
+#                                              role memory, mission draft)
+#   departments/        runtime/org_ops.py:75,90 (policy + work files)
+#   pods/               runtime/pods.py:552,592 (transcripts, artifacts)
+#   reports/            runtime/org_ops.py:555, runtime/history.py:272
+#   automations/        runtime/dispatch_roles.py:320
+#
+# `MISSION.md` is generated state too (written by the Phase 2 mission flow; a
+# revisit run loads it), so it stays ignored as well.
+history/
+archives/
+state/
+departments/
+pods/
+reports/
+automations/
 MISSION.md
-# C1: the org structure (every department / team directory) — generated state.
-departments/*
-!departments/.gitkeep
-pods/transcripts/*
-!pods/transcripts/.gitkeep
-pods/artifacts/*
-!pods/artifacts/.gitkeep
-reports/offloading/*
-!reports/offloading/.gitkeep
-reports/evaluation/*
-!reports/evaluation/.gitkeep
+
+# --- Local leftovers (owner decision pending) -------------------------------
+#
+# `acl-recovery/` holds three untracked artifacts (~61 KB) from a Windows ACL
+# repair: a .ps1 backup, a .json snapshot, and a .jsonl report. Nothing in the
+# code or docs references them. Ignored so they stop polluting `git status`;
+# the owner should decide whether to delete them or move them out of the repo.
+acl-recovery/

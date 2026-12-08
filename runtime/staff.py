@@ -34,6 +34,7 @@ from runtime.pods import (
 )
 from runtime.plan import PlanResult
 from runtime.checkpoint import WorkItemTracker
+from runtime import paths
 from runtime.dispatch_common import (
     _manager_ctx,
     _decomposition_list,
@@ -145,9 +146,10 @@ def run_staff(
                     _run_contained_pod(backend, org, pod,
                                        max_rounds=(config or {}).get(
                                            "clarification_pod_rounds"),
-                                       transcripts_dir=(config or {}).get(
-                                           "pod_transcripts_dir",
-                                           "pods/transcripts"),
+                                       transcripts_dir=paths.anchored(
+                                           (config or {}).get(
+                                               "pod_transcripts_dir",
+                                               "pods/transcripts")),
                                        phase=5, halt_fn=halt_fn)
                 # Manager branch: the manager decomposes its team objective
                 # into IC tasks (invoked with the department POLICY + the

@@ -37,6 +37,78 @@ import shutil
 import time
 from pathlib import Path
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolate_filesystem(tmp_path, monkeypatch):
+    """Redirect **every** repo-relative write into this test's own tmp dir.
+
+    Defect **D1**: the test suite used to rewrite the repository's real
+    generated state (``state/``, ``MISSION.md``, ``pods/transcripts/``,
+    ``departments/``, ``reports/``, ``history/``) on every run, destroying
+    user data. Two mechanisms made that possible:
+
+    1. ``runtime.session`` resolved its default paths against the process
+       cwd, and several tests built a ``Session`` without overriding them;
+    2. the phase modules (``runtime/pods.py``, ``runtime/plan.py``,
+       ``runtime/staff.py``, ``runtime/execute.py``,
+       ``runtime/dispatch_common.py``) carry relative defaults such as
+       ``transcripts_dir="pods/transcripts"``, which resolve against cwd.
+
+    This fixture closes both at once, for **every** test, so a future test
+    cannot reintroduce D1 by forgetting an override:
+
+    - ``monkeypatch.chdir(tmp_path)`` makes every cwd-relative path land in
+      the test's own directory;
+    - ``runtime.paths.PROJECT_ROOT`` is repointed at ``tmp_path`` so the
+      repo-root-anchored defaults (``paths.anchored``) land there too.
+
+    Absolute paths are untouched, so tests that read real repo files (for
+    example ``tests/test_dashboard.py``) keep working.
+    """
+    import runtime.paths as paths_mod
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(paths_mod, "PROJECT_ROOT", str(tmp_path))
+
+
+@pytest.fixture
+def isolated_session_config(tmp_path):
+    """A ``Session`` config in which **every** writable path is rooted in
+    ``tmp_path``.
+
+    ``runtime.session`` anchors its default paths to the repo root
+    (``PROJECT_ROOT``), so a test that constructs a ``Session`` without
+    overriding them writes to the repository's real ``state/``,
+    ``MISSION.md``, ``pods/`` and ``history/`` — defect **D1**, which
+    destroyed generated run data during an earlier audit. This fixture is
+    the single place the isolation is expressed; tests that need extra
+    keys pass them as ``**overrides``.
+
+    Usage::
+
+        def test_x(tmp_path, isolated_session_config):
+            session = Session(backend, leader,
+                              config=isolated_session_config(),
+                              history_dir=str(tmp_path / "history"))
+    """
+    def _make(**overrides):
+        state_dir = tmp_path / "state"
+        config = {
+            "mission_path": str(tmp_path / "MISSION.md"),
+            "state_dir": str(state_dir),
+            "org_chart_path": str(state_dir / "org_chart.json"),
+            "memory_dir": str(state_dir / "role_memory"),
+            "checkpoint_path": str(state_dir / "checkpoint.json"),
+            "pod_transcripts_dir": str(tmp_path / "pods" / "transcripts"),
+            "pod_artifacts_dir": str(tmp_path / "pods" / "artifacts"),
+        }
+        config.update(overrides)
+        return config
+
+    return _make
+
 
 def _fresh_basetemp() -> Path:
     """A fresh, never-reused basetemp directly in the current working

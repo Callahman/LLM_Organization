@@ -39,6 +39,7 @@ from runtime.llm import LLMBackend, Reasoning
 from runtime.complexity import pod_levels
 from runtime.coerce import as_str_list
 from runtime.context import bounded_assembly
+from runtime import paths
 
 
 class PodMembershipError(ValueError):
@@ -549,6 +550,7 @@ def write_transcripts(pod: Pod, transcripts_dir: str = "pods/transcripts") -> st
     (human). Returns `base` (the path without extension). The file name is
     sanitized (``_safe_pod_filename``) so a pod id containing a `/` does not
     create a subdirectory."""
+    transcripts_dir = paths.anchored(transcripts_dir)
     os.makedirs(transcripts_dir, exist_ok=True)
     base = os.path.join(transcripts_dir, _safe_pod_filename(pod.id))
     with open(base + ".jsonl", "w", encoding="utf-8") as f:
@@ -589,6 +591,7 @@ def write_decision_artifact(pod: Pod, artifacts_dir: str = "pods/artifacts") -> 
     """Write the pod's **decision artifact** to `<base>.json` (machine) and
     `<base>.md` (human). This is what a chained pod carries up the line.
     Returns `base` (the path without extension)."""
+    artifacts_dir = paths.anchored(artifacts_dir)
     os.makedirs(artifacts_dir, exist_ok=True)
     base = os.path.join(artifacts_dir, _safe_pod_filename(pod.id))
     artifact = {
@@ -663,7 +666,11 @@ class SoloTracker:
     def __init__(self, leader: Role,
                  transcripts_dir: Optional[str] = "pods/transcripts"):
         self.leader = leader  # the default role (the leader, for backward compat)
-        self.transcripts_dir = transcripts_dir
+        # Anchor at construction (call time, not import time) so the fixture's
+        # PROJECT_ROOT repoint applies; None stays None (memory-only mode).
+        self.transcripts_dir = (
+            paths.anchored(transcripts_dir) if transcripts_dir else None
+        )
         self.pods: Dict[str, Pod] = {}  # keyed by (role.id, activity)
 
     def _key(self, role: Role, activity: str) -> str:

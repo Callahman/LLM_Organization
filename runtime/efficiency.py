@@ -38,6 +38,8 @@ import json
 import os
 import threading
 import time
+
+from runtime import paths
 from typing import Any, Dict, List, Optional, Tuple
 
 # the efficiency floor (default ~0.4). When E < EFFICIENCY_FLOOR, the
@@ -162,6 +164,9 @@ class EfficiencyMeter:
         history_dir: str = "history",
         floor: float = EFFICIENCY_FLOOR,
     ):
+        # Anchor at construction (call time, not import time) so the fixture's
+        # PROJECT_ROOT repoint applies (runtime/paths.py).
+        history_dir = paths.anchored(history_dir)
         self.history_dir = history_dir
         self.floor = floor
         self._log_path = os.path.join(history_dir, "efficiency_metrics.jsonl")

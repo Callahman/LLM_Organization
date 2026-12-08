@@ -32,6 +32,7 @@ from runtime.complexity import classify_complexity
 from runtime.history import HistoryStore
 from runtime.timing import TimingTracker
 from runtime.checkpoint import WorkItemTracker
+from runtime import paths
 from runtime.pods import (
     SoloTracker,
     form_pod,
@@ -144,8 +145,9 @@ def _allot_team_caps(org: OrgState, backend, head: Role,
             log_devils_advocate_listening(org, pod, org.roles)
             run_pod(backend, pod,
                     max_rounds=(config or {}).get("headcount_pod_rounds"),
-                    transcripts_dir=(config or {}).get(
-                        "pod_transcripts_dir", "pods/transcripts"),
+                    transcripts_dir=paths.anchored(
+                        (config or {}).get(
+                            "pod_transcripts_dir", "pods/transcripts")),
                     phase=4, org=org, halt_fn=halt_fn)
         except Exception as e:
             # A pod failure (a membership issue, or a manager's malformed /
@@ -296,8 +298,10 @@ def run_plan(
             _run_contained_pod(backend, org, pod,
                                max_rounds=(config or {}).get(
                                    "clarification_pod_rounds"),
-                               transcripts_dir=(config or {}).get(
-                                   "pod_transcripts_dir", "pods/transcripts"),
+                               transcripts_dir=paths.anchored(
+                                   (config or {}).get(
+                                       "pod_transcripts_dir",
+                                       "pods/transcripts")),
                                phase=4, halt_fn=halt_fn)
             if pod.decision:
                 clarifications[head.id] = pod.decision

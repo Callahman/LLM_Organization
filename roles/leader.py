@@ -5,7 +5,8 @@ At startup no other role exists and no other personality is active. The Leader
 is the only agent that interacts with the user during intake and mission
 codification.
 
-Unique powers (Organization_Outline.md §2.2):
+Unique powers (originally specified in `Organization_Outline.md` §2.2, removed
+in commit 9cc0ac8 — the code is now the authority):
 1. The only editor of `MISSION.md` — and must seek user permission before
    every edit.
 2. The only role that can hire/fire department heads (HR-approved).
@@ -127,11 +128,13 @@ LEADER_OUTPUT_SCHEMA: Dict[str, Any] = {
             },
             "required": ["department_heads"],
         },
-        # Phase 4: the top-down dispatch decomposition. Optional at the top
-        # level (so it does not leak into the other phases) but, when present,
-        # the `department_objectives` array is REQUIRED — the exact shape
-        # `runtime/dispatch.py::dispatch` reads, so the forced submit_output
+        # Phase 4 (Plan): the leader's mission decomposition. Optional at the
+        # top level (so it does not leak into the other phases) but, when
+        # present, the `department_objectives` array is REQUIRED — the exact
+        # shape `runtime/plan.py::run_plan` reads (via
+        # `dispatch_common._decomposition_list`), so the forced submit_output
         # tool constrains the model to emit it (not a free-form string).
+        # (`runtime/dispatch.py` is a test-only re-export shim — see Epic 3.2.)
         "decomposition": {
             "type": "object",
             "properties": {

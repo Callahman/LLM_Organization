@@ -32,6 +32,7 @@ from runtime.history import HistoryStore
 from runtime.pods import SoloTracker, form_pod
 from runtime.staff import StaffResult
 from runtime.checkpoint import WorkItemTracker
+from runtime import paths
 from runtime.dispatch_common import (
     _ic_ctx,
     _work_path,
@@ -87,6 +88,10 @@ def run_execute(
     ``pods_out`` (optional) collects the pods formed by the A/B/C triggers
     (for the leader's synthesis + the session's pod records).
     """
+    # Anchor the dir defaults at call time (runtime/paths.py) so a caller that
+    # omits them writes into the repo, never into the process cwd.
+    artifacts_dir = paths.anchored(artifacts_dir)
+    transcripts_dir = paths.anchored(transcripts_dir)
     plan = staff.plan
     digest = plan.digest
     head_policies = plan.head_policies
@@ -138,9 +143,10 @@ def run_execute(
                         _run_contained_pod(backend, org, pod,
                                            max_rounds=(config or {}).get(
                                                "clarification_pod_rounds"),
-                                           transcripts_dir=(config or {}).get(
-                                               "pod_transcripts_dir",
-                                               "pods/transcripts"),
+                                           transcripts_dir=paths.anchored(
+                                               (config or {}).get(
+                                                   "pod_transcripts_dir",
+                                                   "pods/transcripts")),
                                            phase=6, halt_fn=halt_fn)
                     ic_out, ic_err = _invoke_ic(
                         backend, ic,

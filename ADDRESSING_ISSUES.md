@@ -56,6 +56,18 @@ A pod now ends as soon as **all members + the starter** agree, instead of always
 burning its full round budget. The existing round cap / wall-clock / deadlock
 stops remain as backstops.
 
+### Status (final, 2026-12-08)
+**Not implemented.** No `continue` field exists in the worker output schemas, no
+consensus check exists in `run_pod`, and the `pod_consensus_early_stop` config
+knob is absent. A grep for `consensus` / early-stop logic across `runtime/`
+returns no matches, so pods still burn their full round budget. The plan above
+remains the intended implementation.
+
+**Filed as the Epic 5.1 proposal** ([`AUDIT_PLAN.md`](AUDIT_PLAN.md) Story 5.1,
+"Pod consensus early-stop") — a design note only, **not built** (Epic 5 is
+proposals-only per the audit risk contract). Acceptance metric recorded there:
+LLM calls per pod before/after — the single biggest LLM-budget saver available.
+
 ---
 
 ## Issue 2 — Manager creation + headcount rework
@@ -168,6 +180,36 @@ with no IC budget are never created, and heads (which can't do work) either have
 a team that executes the task or report the task as unfulfilled due to headcount
 restrictions.
 
+### Status (final, 2026-12-08)
+**Partially fulfilled** — the leader no longer proposes headcount up front, but
+the authority model differs from the plan:
+- **2a — Done.** `allot_department_caps` + Pod A (the leader-proposing Phase 3
+  step) have been removed; a comment in `runtime/org.py` records the removal and
+  only the contained invoke remains.
+- **2b — Not implemented as planned.** There is no `run_headcount_petition`
+  pod. Instead, `runtime/plan.py::_allot_team_caps` defaults team caps to a
+  deterministic even split of the department cap (logged as a
+  `team_cap_defaulted` org event) and then forms **Pod B** (all managers + the
+  head; the head is a member, so single-manager departments still form a valid
+  2-member pod) to finalize them, with **the head having final say** — not the
+  leader synthesizing a petition pod. Pod B invoke failures are contained
+  (visible org event; the even-split caps stand).
+- **2c — Not implemented.** No `unfulfilled`-task report section exists and the
+  head-directed branch has not been removed.
+- **2d — Not implemented.** Manager hiring is still purely name-driven: a head
+  naming a `manager_id` always gets a manager created, with no check that it has
+  a positive IC budget.
+- **2e — Not implemented.** No explicit per-manager `ic_headcount` is stored on
+  the org; `runtime/staff.py::_team_cap_ok` enforces team caps, not per-manager
+  IC counts.
+
+**The unfulfilled portions (2b–2e) are filed as the Epic 5.2 proposal**
+([`AUDIT_PLAN.md`](AUDIT_PLAN.md) Story 5.2, "Headcount petition pod") — design
+notes only, **not built** (Epic 5 is proposals-only per the audit risk contract).
+The design note there covers `run_headcount_petition`, the 2c "heads can't do
+work" branch removal, 2d (no managers with no IC budget), and 2e (bound ICs by
+explicit count).
+
 ---
 
 ## Issue 3 — Dashboard real-time headcount
@@ -220,6 +262,15 @@ restrictions.
 The headcount chart + chips update in real-time as managers/ICs are hired,
 driven by `headcount.jsonl` (appended on every hire, now including the
 bootstrap), instead of only at checkpoints.
+
+### Status (final, 2026-12-08)
+**Implemented.** The dashboard ingests `history/headcount.jsonl` in real time
+(`observability/dashboard.py::ingest_headcount`), and the frontend renders the
+headcount chips + net-headcount chart from `state.headcount` (the real-time
+log) rather than the stale `org_events.jsonl`. Bootstrap logging coverage is in
+place: `history.log_headcount` is called for required departments, the devil's
+advocate, the bootstrap head-creation loop, every `hire`, and every fire, so
+`headcount.jsonl` carries the full history from 0. No follow-up proposal needed.
 
 ---
 

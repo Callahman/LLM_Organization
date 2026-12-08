@@ -1,4 +1,8 @@
-"""Tests for the observability data hooks (OBSERVABILITY_CHECKLIST.md Phase 1).
+"""Tests for the observability data hooks.
+
+(Historically these targeted "Phase 1" of `OBSERVABILITY_CHECKLIST.md`; that
+file was removed in commit 9cc0ac8. The hooks themselves are the authority —
+see ``observability/dashboard.py``, which tails the logs these tests cover.)
 
 - ``OrgState.log_event`` timestamps + department details (in-memory, no files).
 - ``OpenAIBackend`` per-call outcome reporting via ``on_call`` (fake httpx,

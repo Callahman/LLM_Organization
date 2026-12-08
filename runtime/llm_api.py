@@ -228,8 +228,10 @@ class OpenAIBackend(LLMBackend):
             },
         }
 
-    def _thinking_directive(self, reasoning: Reasoning) -> Tuple[str, str]:
-        """The (system-directive, user-marker) that steers the model's
+    def _thinking_directive(
+        self, reasoning: Reasoning,
+    ) -> Tuple[str, Dict[str, Any]]:
+        """The (system-directive, payload-extra) that steers the model's
         thinking level for a call. Complex work (HIGH) thinks fully (no
         directive); routine work (LOW) is told to answer directly with no
         extended chain-of-thought — the model's thinking is what consumes the
@@ -238,35 +240,52 @@ class OpenAIBackend(LLMBackend):
 
         - system-directive: appended to the system message (a natural-language
           instruction that works across models).
-        - user-marker: appended to the user message; the Qwen3 ``/no_think``
-          token natively disables thinking on the target model (LOW only).
+        - payload-extra: merged into the request body. For LOW this is
+          ``{"chat_template_kwargs": {"enable_thinking": False}}`` — the
+          chat-template switch that actually suppresses the chain-of-thought.
+
+        **Why not a ``/no_think`` marker.** This code used to append the Qwen3
+        ``/no_think`` token to the *user message*, assuming the chat template
+        honoured it. It does not, on Qwen4-35B-A3B (defect D14). Probed against
+        the live server on 2026-12-07: the marker was inert appended to the
+        user message, prepended to it, and placed in the system message —
+        ``reasoning_content`` arrived either way, and the model even reasoned
+        *about* the marker. The chat-template switch below was verified in the
+        same session to work in the repo's real payload shape (tools mode +
+        ``stream=True``): ``reasoning_content`` disappears, the forced
+        ``submit_output`` call still lands with well-formed arguments, and an
+        unknown key inside ``chat_template_kwargs`` is ignored — so the field
+        is genuinely read, not silently dropped.
         """
         if reasoning is Reasoning.HIGH:
-            return "", ""
+            return "", {}
         if reasoning is Reasoning.MEDIUM:
             return (" Keep your reasoning brief and focused; do not over-think "
-                    "routine details."), ""
+                    "routine details."), {}
         # LOW: answer directly, no extended chain-of-thought.
         return (" Answer directly and concisely. Do NOT produce an extended "
                 "chain-of-thought or reasoning preamble — go straight to the "
-                "structured output."), "\n/no_think"
+                "structured output."), {"chat_template_kwargs": {
+                    "enable_thinking": False}}
 
     def _payload(self, role, context: str,
                  reasoning: Reasoning = Reasoning.LOW) -> Dict[str, Any]:
-        directive, marker = self._thinking_directive(reasoning)
+        directive, thinking_extra = self._thinking_directive(reasoning)
         if self.structured == "json":
             system = ("You are one agent in a simulated company. "
                       "Always reply with a single JSON object that "
                       "matches your role's output schema." + directive)
-            return {
+            payload = {
                 "model": self.model,
                 "max_tokens": self.max_tokens,
                 "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": system},
-                    {"role": "user", "content": context + marker},
+                    {"role": "user", "content": context},
                 ],
             }
+            payload.update(thinking_extra)
+            return payload
         system = ("You are one agent in a simulated company. "
                   "Submit your structured output by calling the "
                   f"{TOOL_NAME} tool exactly once; its arguments "
@@ -287,8 +306,9 @@ class OpenAIBackend(LLMBackend):
                             "function": {"name": TOOL_NAME}},
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": context + marker},
+                {"role": "user", "content": context},
             ],
+            **thinking_extra,
         }
 
     # --- reply parsing ------------------------------------------------------
@@ -432,10 +452,11 @@ class OpenAIBackend(LLMBackend):
 
         Returns ``(envelope, outcome)`` where outcome is ``"tool_call"``,
         ``"content_fallback"``, or ``"prose_recovered"``. Preferred: the
-        ``submit_output`` tool call's JSON arguments. A model (a known Qwen3
-        quirk, via KoboldCpp jinja tools) can call the forced tool TWICE in
-        one reply — a placeholder / dummy call followed by the real one — so
-        the **last** parseable ``submit_output`` envelope wins (the model's
+        ``submit_output`` tool call's JSON arguments. A model can call the forced
+        tool TWICE in one reply — a placeholder / dummy call followed by the real
+        one (a quirk observed on Qwen3 via KoboldCpp jinja tools, retained as
+        defensive handling) — so the **last** parseable ``submit_output`` envelope
+        wins (the model's
         final answer comes last); if none parses, the first parse failure is
         raised (visible, never silent) — flagged ``truncated=True`` when the
         failure is a truncation (the stream ended mid-JSON: ``finish_reason``
@@ -726,8 +747,9 @@ class OpenAIBackend(LLMBackend):
             t0 = time.time()
             reasoning_buf = ""
             content_buf = ""
-            # Per tool-call index: a model quirk (a known Qwen3 pattern, via
-            # KoboldCpp jinja tools) is to call the forced tool TWICE in one
+            # Per tool-call index: a model quirk (observed on Qwen3 via
+            # KoboldCpp jinja tools, retained as defensive handling) is to call
+            # the forced tool TWICE in one
             # reply — a placeholder/dummy call followed by the real one. The
             # OpenAI streaming format identifies each tool call by `index`;
             # accumulate per-index so the calls stay DISTINCT (an index-blind
@@ -925,6 +947,17 @@ class OpenAIBackend(LLMBackend):
 
 def make_backend() -> LLMBackend:
     """Build the backend selected by the environment (``.env``).
+
+    Returns a **raw** backend — no chain, no wrappers. The chain that a real
+    run actually uses is assembled elsewhere:
+    ``runtime/session.py::build_backend`` wraps this in
+    ``Memory(Routing(Timeout(raw)))``, and ``Session.__init__`` then adds two
+    more outer layers (``TimingBackend``, ``CheckpointBackend``). Full order,
+    outermost to innermost:
+    ``Checkpoint -> Timing -> Memory -> Routing -> Timeout -> raw``.
+
+    Do not confuse this with ``build_backend``: this factory *selects* a
+    backend from the environment; ``build_backend`` *wraps* one in the chain.
 
     ``LLM_BACKEND=stub`` (default) -> offline ``StubBackend``.
     ``LLM_BACKEND=api`` -> ``OpenAIBackend`` from ``LLM_MODEL`` /

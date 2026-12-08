@@ -21,7 +21,7 @@ from roles.base import Role
 from roles.leader import make_leader
 from runtime.llm import StubBackend
 from runtime.org import OrgState
-from runtime.dispatch import dispatch
+from runtime.dispatch_common import dispatch
 from runtime.session import Session
 from runtime.pods import _safe_pod_filename
 
@@ -224,7 +224,7 @@ def test_no_trigger_no_pod(tmp_path):
     assert pods == []
 
 
-def test_pod_carry_over_three_ways(tmp_path):
+def test_pod_carry_over_three_ways(tmp_path, isolated_session_config):
     # A full session (Phases 1-3 once, 4-8 iterate): trigger A forms a pod in
     # Phase 6 (execute), and the decision is carried all three ways.
     backend = _scripts(conflicting=True)
@@ -252,7 +252,7 @@ def test_pod_carry_over_three_ways(tmp_path):
     artifacts_dir = os.path.join(str(tmp_path), "pods", "artifacts")
     session = Session(
         backend, make_leader(),
-        config={"pod_artifacts_dir": artifacts_dir},
+        config=isolated_session_config(pod_artifacts_dir=artifacts_dir),
         history_dir=str(tmp_path),
     )
     result = session.run(

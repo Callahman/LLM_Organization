@@ -100,6 +100,28 @@ function drawLegend(ctx, series, w) {
   }
 }
 
+/* Shared canvas draw helpers (Story 3.1e): the axis frame + y-tick labels that
+ * drawTimeSeries and drawBars both need. Extracted so the two charts stay in
+ * sync and the duplicated boilerplate lives in one place. */
+function drawAxisFrame(ctx, padL, padT, iw, ih) {
+  ctx.strokeStyle = '#2a3247';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT);
+  ctx.lineTo(padL, padT + ih);
+  ctx.lineTo(padL + iw, padT + ih);
+  ctx.stroke();
+}
+function drawYTicks(ctx, maxV, Y, padL, fmt) {
+  ctx.fillStyle = '#5c677d';
+  ctx.font = '10px sans-serif';
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 3; i++) {
+    const v = maxV * i / 3;
+    ctx.fillText(fmt(v), padL - 4, Y(v) + 3);
+  }
+}
+
 /* Draw cumulative time series — stacked areas or overlaid lines.
  * series: [{label, color, points: [{t, v}]}] with v cumulative. */
 function drawTimeSeries(canvas, series, stacked, emptyMsg) {
@@ -168,20 +190,8 @@ function drawTimeSeries(canvas, series, stacked, emptyMsg) {
   const Y = (v) => padT + ih - (v / maxV) * ih;
 
   // axes + ticks
-  ctx.strokeStyle = '#2a3247';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(padL, padT);
-  ctx.lineTo(padL, padT + ih);
-  ctx.lineTo(padL + iw, padT + ih);
-  ctx.stroke();
-  ctx.fillStyle = '#5c677d';
-  ctx.font = '10px sans-serif';
-  ctx.textAlign = 'right';
-  for (let i = 0; i <= 3; i++) {
-    const v = maxV * i / 3;
-    ctx.fillText(String(Math.round(v)), padL - 4, Y(v) + 3);
-  }
+  drawAxisFrame(ctx, padL, padT, iw, ih);
+  drawYTicks(ctx, maxV, Y, padL, (v) => String(Math.round(v)));
   ctx.textAlign = 'center';
   for (let i = 0; i <= 3; i++) {
     const t = t0 + (t1 - t0) * i / 3;
@@ -252,20 +262,8 @@ function drawBars(canvas, groups) {
   const totals = groups.map((g) => g.segments.reduce((a, s) => a + s.v, 0));
   const maxV = Math.max(1, ...totals);
   const Y = (v) => padT + ih - (v / maxV) * ih;
-  ctx.strokeStyle = '#2a3247';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(padL, padT);
-  ctx.lineTo(padL, padT + ih);
-  ctx.lineTo(padL + iw, padT + ih);
-  ctx.stroke();
-  ctx.fillStyle = '#5c677d';
-  ctx.font = '10px sans-serif';
-  ctx.textAlign = 'right';
-  for (let i = 0; i <= 3; i++) {
-    const v = maxV * i / 3;
-    ctx.fillText(fmtDur(v), padL - 4, Y(v) + 3);
-  }
+  drawAxisFrame(ctx, padL, padT, iw, ih);
+  drawYTicks(ctx, maxV, Y, padL, fmtDur);
   const bw = Math.min(40, (iw / groups.length) * 0.6);
   // Record the segment rectangles for hover hit-testing (the tooltip).
   const hits = [];

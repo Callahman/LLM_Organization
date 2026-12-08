@@ -28,6 +28,7 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -697,12 +698,21 @@ def make_server(watcher: Watcher, host: str, port: int) -> ThreadingHTTPServer:
 # --- entry point -------------------------------------------------------------
 
 def _watch_loop(watcher: Watcher) -> None:
+    failures = 0
     while True:
         time.sleep(POLL_INTERVAL)
         try:
             watcher.poll()
+            failures = 0
         except Exception:
-            pass  # the dashboard must never break; keep polling
+            # The dashboard must never break; keep polling. But a persistent
+            # failure must not spin silently forever: surface the first one of
+            # each failure streak on stderr (once, not every poll) so the
+            # operator knows the snapshot may be stale.
+            failures += 1
+            if failures == 1:
+                print("[dashboard] watcher.poll() failed — the snapshot may be "
+                      "stale", file=sys.stderr)
 
 
 def main() -> int:

@@ -55,7 +55,7 @@ from runtime.llm import LLMBackend, MemoryBackend, TimeoutBackend
 from runtime.intake import run_intake, IntakeResult
 from runtime.mission import run_mission, MissionResult, load_mission
 from runtime.org import OrgState, bootstrap
-from runtime import dispatch
+from runtime.dispatch_common import _process_efficiency, run_automation
 from runtime import plan, staff, execute
 from runtime.pods import (
     SoloTracker,
@@ -78,6 +78,12 @@ from runtime.efficiency import (
 from runtime.complexity import (
     RoutingBackend, ThinkingBudget, classify_complexity,
 )
+from runtime import paths
+
+# The repo root lives in runtime/paths.py (the single source of truth, audit
+# Story 0.1 follow-up). Every default filesystem path below is anchored there
+# so a caller that forgets to override it can never write to the process's
+# current working directory.
 
 
 @dataclass
@@ -106,6 +112,15 @@ def build_backend(
     ``MemoryBackend(RoutingBackend(TimeoutBackend(raw)))`` chain + the
     ``on_call``/``on_stream`` observability wiring explicit and testable (it
     was previously implicit in ``Session.__init__``).
+
+    Takes the **raw** backend produced by ``runtime/llm_api.py::make_backend``
+    and wraps it. Do not confuse the two: ``make_backend`` *selects* a backend
+    from the environment; this factory *wraps* one in the chain.
+
+    Note this builds only the **inner four** layers. ``Session.__init__`` adds
+    two more outside it (``TimingBackend`` at :196, ``CheckpointBackend`` at
+    :206), so the chain a real run uses is, outermost to innermost:
+    ``Checkpoint -> Timing -> Memory -> Routing -> Timeout -> raw``.
 
     - Wires ``on_call``/``on_stream`` on the raw backend (if it supports them,
       e.g. ``OpenAIBackend``) to the history audit trail.
@@ -155,6 +170,7 @@ class Session:
     ):
         self.leader = leader
         self.config = config or {}
+        history_dir = paths.anchored(history_dir)
         self.org = OrgState(history_dir=history_dir)
         self.history = HistoryStore(
             history_dir=history_dir,
@@ -210,8 +226,8 @@ class Session:
         # multi-role pods). Transcripts grow per round in pods/transcripts/.
         self.solo = SoloTracker(
             leader,
-            transcripts_dir=self.config.get("pod_transcripts_dir",
-                                            "pods/transcripts"),
+            transcripts_dir=paths.anchored(
+                self.config.get("pod_transcripts_dir", "pods/transcripts")),
         )
         self.cycles = 0
 
@@ -289,14 +305,16 @@ class Session:
                 # the parent is a head (visible, never silent).
                 log_devils_advocate_listening(self.org, pod, roles)
                 run_pod(self.backend, pod, max_rounds=max_rounds, phase=7,
-                        transcripts_dir=self.config.get(
-                            "pod_transcripts_dir", "pods/transcripts"),
+                        transcripts_dir=paths.anchored(self.config.get(
+                            "pod_transcripts_dir", "pods/transcripts")),
                         org=self.org, halt_fn=self.halt_bau)
         # head→leader: each (operational) department head reports to the
-        # leader. The required governance heads (hr / safety / morality) are
-        # skipped — like the Phase 4 clarification pod, the leader+head working
-        # pods exclude the governance departments (they have no work teams to
-        # report status / results / headcount changes on).
+        # leader. The required head is skipped (`head.is_required`, set for the
+        # single **governance** department in `REQUIRED_DEPARTMENTS` —
+        # `runtime/org.py:45`, which consolidates safety + morality + HR
+        # resourcing into one supervisor). Like the Phase 4 clarification pod,
+        # the leader+head working pods exclude the governance department (it has
+        # no work teams to report status / results / headcount changes on).
         for head in self.org.department_heads():
             if head.is_required:
                 continue
@@ -313,8 +331,8 @@ class Session:
                 # (the leader is a member — visible, never silent).
                 log_devils_advocate_listening(self.org, pod, roles)
                 run_pod(self.backend, pod, max_rounds=max_rounds, phase=7,
-                        transcripts_dir=self.config.get(
-                            "pod_transcripts_dir", "pods/transcripts"),
+                        transcripts_dir=paths.anchored(self.config.get(
+                            "pod_transcripts_dir", "pods/transcripts")),
                         org=self.org, halt_fn=self.halt_bau)
 
     def _evaluate_progress(self, has_work: bool = True) -> str:
@@ -406,7 +424,15 @@ class Session:
             from runtime import permissions
             da_policy = permissions.read_file(
                 da, tiers.policy_path(tiers.DEVILS_ADVOCATE_ROLE))
-        except Exception:
+        except Exception as e:
+            # Visible: the DA's own policy could not be read. A missing policy
+            # changes the gut-check verdict, so this is logged, never silent
+            # (mirrors the department-policy read-failure event in
+            # _department_work_summary).
+            self.org.log_event("devils_advocate_own_policy_read_failed",
+                               da.id, None,
+                               {"phase": 7, "cycle": self.cycles,
+                                "error": str(e)})
             da_policy = ""
         if (da_policy or "").strip():
             ctx += " YOUR OWN POLICY (in place): " + da_policy.strip()
@@ -586,8 +612,9 @@ class Session:
         """when ``E < EFFICIENCY_FLOOR``, the Leader must take a visible
         efficiency action. Invoke the Leader with the efficiency breakdown +
         the mandate, and process its ``efficiency`` action (fire / reassign /
-        report / automate) via ``dispatch._process_efficiency`` (the automation
-        action runs the IC-writes-script -> fired -> script-executed flow)."""
+        report / automate) via ``dispatch_common._process_efficiency`` (the
+        automation action runs the IC-writes-script -> fired ->
+        script-executed flow)."""
         ctx = (
             "PHASE 8 (efficiency floor): the efficiency score E is BELOW the "
             f"floor ({snap['E']:.3f} < {snap['EFFICIENCY_FLOOR']}). You MUST "
@@ -611,12 +638,12 @@ class Session:
         )
         eff = out.get("efficiency")
         if isinstance(eff, dict):
-            dispatch._process_efficiency(
+            _process_efficiency(
                 self.org, self.leader, eff, self._approver_fn, self.history)
             # the automation action (IC writes a script -> fired ->
             # script executed).
             if eff.get("action") == "automate":
-                dispatch.run_automation(
+                run_automation(
                     self.org, self.leader, eff, self.backend,
                     self._approver_fn, self.history)
         else:
@@ -678,9 +705,12 @@ class Session:
         is cheap to write every N invokes (it records only the phase/cycle +
         work-item state — the heavy state is persisted at the next work-item /
         phase-boundary checkpoint)."""
-        org_chart_path = self.config.get("org_chart_path", "state/org_chart.json")
-        memory_dir = self.config.get("memory_dir", "state/role_memory")
-        checkpoint_path = self.config.get("checkpoint_path", "state/checkpoint.json")
+        org_chart_path = paths.anchored(
+            self.config.get("org_chart_path", "state/org_chart.json"))
+        memory_dir = paths.anchored(
+            self.config.get("memory_dir", "state/role_memory"))
+        checkpoint_path = paths.anchored(
+            self.config.get("checkpoint_path", "state/checkpoint.json"))
         if full:
             self.org.save(org_chart_path)
             # prune stale (fired) roles' memories before saving —
@@ -784,6 +814,15 @@ class Session:
         org_chart_path = self.config.get("org_chart_path", "state/org_chart.json")
         mission_path = self.config.get("mission_path", "MISSION.md")
         checkpoint_path = self.config.get("checkpoint_path", "state/checkpoint.json")
+        # Every default above is repo-root-relative, never cwd-relative: a
+        # caller that omits one still writes inside the repo instead of
+        # scattering state into whatever directory the process happened to
+        # start in. An explicit config value (absolute or relative) wins.
+        memory_dir = paths.anchored(memory_dir)
+        org_chart_path = paths.anchored(org_chart_path)
+        mission_path = paths.anchored(mission_path)
+        checkpoint_path = paths.anchored(checkpoint_path)
+        state_dir = paths.anchored(self.config.get("state_dir", "state"))
 
         # (minimal): a checkpoint left by a crashed run is
         # discoverable — if one exists and this is not a revisit, surface it
@@ -845,7 +884,7 @@ class Session:
                 history_dir=self.org.history_dir,
                 current_mission=current_mission,
                 mission_path=mission_path,
-                state_dir=self.config.get("state_dir", "state"),
+                state_dir=state_dir,
             )
             self.phases[1] = self.phases.get(1, 0) + 1
             # Solo (P1): record the leader's intake so the dashboard can
@@ -989,8 +1028,10 @@ class Session:
                 pods_out=self.pods,
                 history=self.history,
                 routing_rules=self.config.get("pod_routing_rules", []),
-                artifacts_dir=self.config.get("pod_artifacts_dir", "pods/artifacts"),
-                transcripts_dir=self.config.get("pod_transcripts_dir", "pods/transcripts"),
+                artifacts_dir=paths.anchored(self.config.get(
+                    "pod_artifacts_dir", "pods/artifacts")),
+                transcripts_dir=paths.anchored(self.config.get(
+                    "pod_transcripts_dir", "pods/transcripts")),
                 ic_timeout_seconds=self.config.get("ic_timeout_seconds"),
                 config=self.config,
                 solo=self.solo,

@@ -43,14 +43,16 @@ def _leader_script_full():
     ]
 
 
-def test_full_pipeline_completes(tmp_path):
+def test_full_pipeline_completes(tmp_path, isolated_session_config):
     backend = StubBackend()
     backend.set_script("leader", _leader_script_full())
     backend.set_script("head_analytics", [
         {"decomposition": {"team_objectives": []}},  # no managers/ICs hired yet
     ])
     user_answer_fn, user_permission_fn, approver_fn = _approve_fns()
-    session = Session(backend, make_leader(), history_dir=str(tmp_path))
+    session = Session(backend, make_leader(),
+                      config=isolated_session_config(),
+                      history_dir=str(tmp_path))
     result = session.run(
         "build a data pipeline",
         user_answer_fn, user_permission_fn, approver_fn,
@@ -64,7 +66,7 @@ def test_full_pipeline_completes(tmp_path):
     assert session.org.get("head_analytics") is not None
 
 
-def test_escalates_when_mission_rejected(tmp_path):
+def test_escalates_when_mission_rejected(tmp_path, isolated_session_config):
     backend = StubBackend()
     # Phase 1 converges; Phase 2's draft is rejected (repeated until the
     # re-ask budget is exhausted) -> the session escalates before Phase 3.
@@ -75,7 +77,9 @@ def test_escalates_when_mission_rejected(tmp_path):
     user_answer_fn = lambda qs: "a"
     user_permission_fn = lambda draft: {"decision": "reject", "feedback": "wrong scope"}
     approver_fn = lambda approver, action, role: {"decision": "approve"}
-    session = Session(backend, make_leader(), history_dir=str(tmp_path))
+    session = Session(backend, make_leader(),
+                      config=isolated_session_config(),
+                      history_dir=str(tmp_path))
     result = session.run(
         "build a thing",
         user_answer_fn, user_permission_fn, approver_fn,
@@ -87,7 +91,7 @@ def test_escalates_when_mission_rejected(tmp_path):
     assert result.escalation is not None
 
 
-def test_full_chain_hires_managers_and_ics(tmp_path):
+def test_full_chain_hires_managers_and_ics(tmp_path, isolated_session_config):
     # Phase 4 now exercises the FULL heads->managers->ICs chain: the dispatch
     # hires the manager and IC it decomposes onto (through the approver).
     backend = StubBackend()
@@ -107,7 +111,9 @@ def test_full_chain_hires_managers_and_ics(tmp_path):
          "work_path": "departments/analytics/pipelines/extractor.md"},
     ])
     user_answer_fn, user_permission_fn, approver_fn = _approve_fns()
-    session = Session(backend, make_leader(), history_dir=str(tmp_path))
+    session = Session(backend, make_leader(),
+                      config=isolated_session_config(),
+                      history_dir=str(tmp_path))
     result = session.run(
         "build a data pipeline",
         user_answer_fn, user_permission_fn, approver_fn,
@@ -119,7 +125,7 @@ def test_full_chain_hires_managers_and_ics(tmp_path):
     assert session.org.get("ic1") is not None
 
 
-def test_bau_halt_during_phase4(tmp_path):
+def test_bau_halt_during_phase4(tmp_path, isolated_session_config):
     # a GLOBAL Safety/Morality halt during the work
     # (Phases 4-6) stops the run before Phase 7 (evaluate) — the halt is
     # CONSUMED, not just recorded (previously the cycle "still completed":
@@ -130,7 +136,9 @@ def test_bau_halt_during_phase4(tmp_path):
         {"decomposition": {"team_objectives": []}},
     ])
     user_answer_fn, user_permission_fn, approver_fn = _approve_fns()
-    session = Session(backend, make_leader(), history_dir=str(tmp_path))
+    session = Session(backend, make_leader(),
+                      config=isolated_session_config(),
+                      history_dir=str(tmp_path))
     # A Safety halt during Phase 4 (the only BAU halt).
     phase4_halt_fn = lambda: {
         "department": "safety", "scope": "global", "reason": "unsafe output",
@@ -152,7 +160,8 @@ def test_bau_halt_during_phase4(tmp_path):
     assert 8 not in result.phases
 
 
-def test_scoped_bau_halt_during_phase4_continues(tmp_path):
+def test_scoped_bau_halt_during_phase4_continues(tmp_path,
+                                                 isolated_session_config):
     # a SCOPED halt during the work does not stop the run (Phase 7 +
     # 8 run) and the halt is recorded (observable).
     backend = StubBackend()
@@ -161,7 +170,9 @@ def test_scoped_bau_halt_during_phase4_continues(tmp_path):
         {"decomposition": {"team_objectives": []}},
     ])
     user_answer_fn, user_permission_fn, approver_fn = _approve_fns()
-    session = Session(backend, make_leader(), history_dir=str(tmp_path))
+    session = Session(backend, make_leader(),
+                      config=isolated_session_config(),
+                      history_dir=str(tmp_path))
     phase4_halt_fn = lambda: {
         "department": "safety", "scope": "scoped", "reason": "unsafe output",
     }
@@ -196,6 +207,11 @@ def test_phase4_crash_leaves_recoverable_checkpoint(tmp_path, monkeypatch):
     ])
     state_dir = tmp_path / "state"
     config = {
+        # Every path this run may write is rooted in tmp_path. Omitting
+        # `state_dir` / `mission_path` lets the session fall back to its
+        # repo-root defaults and overwrite real run state (defect D1).
+        "mission_path": str(tmp_path / "MISSION.md"),
+        "state_dir": str(state_dir),
         "org_chart_path": str(state_dir / "org_chart.json"),
         "memory_dir": str(state_dir / "role_memory"),
         "checkpoint_path": str(state_dir / "checkpoint.json"),

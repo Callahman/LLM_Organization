@@ -20,6 +20,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from runtime.context import RoleMemory, assemble_prompt
 from runtime.atomic import atomic_write_json
+from runtime import paths
 
 
 class Reasoning(Enum):
@@ -281,6 +282,9 @@ class MemoryBackend(LLMBackend):
         role ids), the role memories are **pruned** to only those ids before
         saving — stale (fired) roles' memories are dropped, so the memory dir
         does not grow without bound across runs."""
+        # Anchor at call time (runtime/paths.py) so a caller that omits the
+        # directory writes into the repo, never into the process cwd.
+        directory = paths.anchored(directory)
         if active_role_ids is not None:
             active = set(active_role_ids)
             # Only prune if the active set is non-empty (an empty org state
@@ -307,6 +311,7 @@ class MemoryBackend(LLMBackend):
         A role that already has in-memory entries keeps them; the persisted
         history is prepended (oldest first) so the role remembers prior runs
         plus the current run. Returns the number of roles loaded."""
+        directory = paths.anchored(directory)
         if not os.path.isdir(directory):
             return 0
         loaded = 0

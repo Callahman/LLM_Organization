@@ -8,6 +8,12 @@
 - **Cross-team-read log**: who read what, why (the duplication-check reads).
 - **Halt-event log**: Safety/Morality halts.
 - **Evaluation reports**: Phase 8 self-improving loop output.
+
+Not everything that lands in `history/` goes through this module:
+`org_model.py::OrgState.log_event` writes `history/org_events.jsonl` **directly**
+(bypassing `HistoryStore`, so it is not rotation-managed), and `intake.py`,
+`mission.py`, and `timing.py` likewise append their own `.jsonl` files. The full
+ownership table is in `runtime/README.md` ("State-file ownership").
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from runtime.atomic import safe_rename
+from runtime import paths
 
 
 # The role-hierarchy level derived from the architype (Leader/Head/Manager/IC)
@@ -61,6 +68,10 @@ class HistoryStore:
         archive_cap_mb: int = 1024,
         max_log_bytes: int = 5 * 1024 * 1024,
     ):
+        # Anchor at construction (call time, not import time) so the fixture's
+        # PROJECT_ROOT repoint applies (runtime/paths.py).
+        history_dir = paths.anchored(history_dir)
+        archives_dir = paths.anchored(archives_dir)
         self.history_dir = history_dir
         self.archives_dir = archives_dir
         self.window_sessions = window_sessions
