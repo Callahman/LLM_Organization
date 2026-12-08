@@ -46,12 +46,12 @@ here.
 Get-ChildItem
 ```
 
-You should see `README.md`, `SETUP.md`, `EXECUTION_CHECKLIST.md`,
-`OBSERVABILITY_CHECKLIST.md`, `Organization_Outline.md`, `MISSION.md`,
+You should see `README.md`, `SETUP.md`, `ADDRESSING_ISSUES.md`,
 `requirements.txt`, `.env.example`, `run_session.py`, `reset_org.py`,
-`run_org.bat`, and the `runtime/`, `org/`, `roles/`, `tests/`,
-`departments/`, `observability/` directories (plus the state directories
-`pods/`, `state/`, `history/`, `archives/`, `reports/` and the `.gitignore`).
+`run_org.bat`, `verify_work.py`, `conftest.py`, and the `runtime/`, `org/`,
+`roles/`, `prompts/`, `tests/`, `departments/`, `observability/` directories
+(plus the state directories `pods/`, `state/`, `history/`, `archives/`,
+`reports/`, `automations/` and the `.gitignore`).
 
 ---
 
@@ -207,9 +207,9 @@ Two implementations ship in the repo:
 - **`OpenAIBackend`** (`runtime/llm_api.py`, `LLM_BACKEND=api`) — **the
   shipped default**: `.env.example` (copied to `.env` in the Configuration
   step) pre-fills the localhost setup, a local KoboldCpp server hosting
-  Qwen3.8-27B on port 5001. It calls any OpenAI-compatible chat endpoint
-  (KoboldCpp, llama.cpp server, vLLM, LM Studio, ...). `make_backend()` in
-  the same module selects the backend from the environment:
+  **Qwen4-35B-A3B (UD-IQ4_XS)** on port 5001. It calls any OpenAI-compatible
+  chat endpoint (KoboldCpp, llama.cpp server, vLLM, LM Studio, ...).
+  `make_backend()` in the same module selects the backend from the environment:
   `LLM_BACKEND=api` builds `OpenAIBackend` from `LLM_MODEL` / `LLM_BASE_URL`
   / `LLM_API_KEY`; `LLM_BACKEND=stub` builds the stub (an unset variable
   also falls back to the stub in code). `httpx` is imported lazily, so the
@@ -217,13 +217,18 @@ Two implementations ship in the repo:
   output uses **tool calls** by default: the role's output schema is offered
   as a single forced tool (`submit_output`), so the envelope arrives as the
   tool's JSON arguments — the path that needs the server's tool-call support
-  (KoboldCpp's `--jinja --jinjatools`, which `run_org.bat` passes). Set
-  `LLM_STRUCTURED=json` for the legacy `response_format: json_object`
-  request on servers without tool support. The reply budget is
-  `LLM_MAX_TOKENS` (default `8192`): it must cover the model's chain-of-thought
-  **plus** the `submit_output` tool call — KoboldCpp's server-side default of
-  `2048` truncates a thinking model's tool call mid-JSON (an "Unterminated
-  string" parse error).
+  (KoboldCpp's `--jinja --jinjatools`, which both `run_org.bat` and
+  `QWEN_4.bat` pass). Set `LLM_STRUCTURED=json` for the legacy
+  `response_format: json_object` request on servers without tool support. The
+  reply budget is `LLM_MAX_TOKENS` (default `8192`): it must cover the model's
+  chain-of-thought **plus** the `submit_output` tool call — KoboldCpp's
+  server-side default of `2048` truncates a thinking model's tool call
+  mid-JSON (an "Unterminated string" parse error). `.env.example` ships
+  `32768` for that headroom. Thinking **is** suppressible on Qwen4-35B-A3B via
+  `chat_template_kwargs: {"enable_thinking": false}`, which the code sends on
+  the `Reasoning.LOW` path (audit Story 7.2 — the old `/no_think` marker is
+  inert on this model and was removed); HIGH-reasoning calls still think
+  fully, so the headroom is still required.
 - **`StubBackend`** (`LLM_BACKEND=stub`) — the offline fallback:
   deterministic, scripted per role. Every loop/budget/schema check runs
   without a live model. This is what the tests use; set
@@ -248,37 +253,71 @@ output envelope**:
 
 ### How the `Session` uses the backend
 
-`Session` never calls your backend raw; it wraps it in layers
-(`runtime/session.py`):
+`Session` never calls your backend raw; it wraps it in layers. The full chain,
+**outermost to innermost**, is assembled across `build_backend`
+(`runtime/session.py:105-160`) and `Session.__init__` (`:164-210`):
 
-1. **`TimeoutBackend`** — a per-invoke timeout (`timeout_seconds` config,
-   default `60`); a slow call raises a visible `LLMTimeoutError` instead of
-   hanging.
-2. **`RoutingBackend` + `ThinkingBudget`** — routes every invoke by task
-   complexity (complex -> thinking on, simple -> off) and bounds the number
-   of high-thinking invokes per session (`thinking_budget` config, default
-   `10`).
-3. **`MemoryBackend`** — folds each role's isolated short-term memory into
-   its own prompt before the invoke and appends the role's output after it.
+```
+CheckpointBackend → TimingBackend → MemoryBackend
+    → RoutingBackend → TimeoutBackend → raw (OpenAIBackend / StubBackend)
+```
+
+`build_backend` builds the inner four; `Session.__init__` then wraps that in
+`TimingBackend` and finally `CheckpointBackend` (commented "outermost so every
+invoke is counted"). Each wrapper delegates every other attribute, so the chain
+is transparent to callers.
+
+1. **`CheckpointBackend`** (`runtime/checkpoint.py`) — counts every invoke and
+   fires the work-item checkpoint every `CHECKPOINT_EVERY_N_ACTIONS` actions
+   (default `5`), plus at every phase boundary. Persists recovery state to
+   `state/checkpoint.json` so a `--revisit` run skips completed work items.
+2. **`TimingBackend`** (`runtime/timing.py`) — accumulates per-role and
+   per-department wall-clock time and appends the running snapshot to
+   `history/efficiency.jsonl` (the dashboard's efficiency panel).
+3. **`MemoryBackend`** (`runtime/llm.py`) — folds each role's isolated
+   short-term memory into its own prompt before the invoke and appends the
+   role's output after it.
+4. **`RoutingBackend` + `ThinkingBudget`** (`runtime/llm.py`,
+   `runtime/complexity.py`) — routes every invoke by task complexity (complex →
+   thinking on, simple → off) and bounds the number of high-thinking invokes per
+   session (`THINKING_BUDGET`, default `10`).
+5. **`TimeoutBackend`** (`runtime/llm.py`) — a per-invoke wall-clock backstop
+   (`LLM_TIMEOUT_SECONDS`, code default `60`; `.env.example` ships `3600`); a
+   slow call raises a visible `LLMTimeoutError` instead of hanging. `LLM_IC_TIMEOUT_SECONDS`
+   overrides it per Phase-6 IC invoke; when unset it falls back to this value.
+6. **raw** — `OpenAIBackend` (progress-based idle timeout
+   `LLM_IDLE_TIMEOUT_SECONDS`, default `180`; bounded retries
+   `LLM_MAX_RETRIES`, default `3`) or `StubBackend`.
+
+The `make_backend()` factory (`runtime/llm_api.py:946`) is the entry point: it
+reads `LLM_BACKEND` and builds either `OpenAIBackend` (from `LLM_MODEL` /
+`LLM_BASE_URL` / `LLM_API_KEY` / `LLM_STRUCTURED` / `LLM_MAX_TOKENS` /
+`LLM_IDLE_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES`) or `StubBackend`. An unset
+`LLM_BACKEND` falls back to `stub`. `Session.__init__` then wraps whatever it
+returns in the chain above.
 
 ### The default backend (and how to change it)
 
 The real backend is already wired: `run_session.py` builds the `Session`
 with `make_backend()`, which reads the environment. `.env.example` ships
-with the localhost setup pre-filled (matching `run_org.bat`: local KoboldCpp
-hosting Qwen3.8-27B on port 5001), so the default run after the
-Configuration step is the **real** local model:
+with the localhost setup pre-filled (matching `run_org.bat` and the owner's
+`C:\SSD_LLM\QWEN_4.bat`: local KoboldCpp hosting **Qwen4-35B-A3B (UD-IQ4_XS)**
+on port 5001), so the default run after the Configuration step is the **real**
+local model:
 
 ```ini
 LLM_BACKEND=api
-LLM_MODEL=Qwen3.8-27B-UD-Q4_K_M.gguf
+LLM_MODEL=koboldcpp/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002
 LLM_BASE_URL=http://localhost:5001/v1   # endpoint root (no /chat/completions)
 LLM_API_KEY=not-needed
 ```
 
 Run it with `python run_session.py` (Step 7) — the local KoboldCpp server
-must be up on port 5001; `run_org.bat` starts it for you (with the `--jinja
---jinjatools` tool-call flags) and also opens the observability dashboard.
+must be up on port 5001. Start it with the owner's `C:\SSD_LLM\QWEN_4.bat`
+(config A: 100K context, all GPU; config B trades some experts to CPU for a
+262K context) **or** with `run_org.bat`, which starts an equivalent server
+(with the `--jinja --jinjatools` tool-call flags) and also opens the
+observability dashboard. **Do not run both** — they bind the same port.
 To point at a different OpenAI-compatible endpoint, edit `LLM_MODEL` /
 `LLM_BASE_URL` / `LLM_API_KEY` in `.env`. Set `LLM_BACKEND=stub` for offline
 runs (no server needed).
@@ -358,8 +397,9 @@ run_org.bat
 ```
 
 **What happens:** one bounded end-to-end cycle (intake -> mission -> org
-bootstrap -> dispatch -> synthesis -> evaluation) runs against the live
-model; it prints the final status, phases, cycles, verdict, and evaluation.
+bootstrap -> plan -> staff -> execute -> evaluate -> decide) runs against the
+live model; it prints the final status, phases, cycles, verdict, and
+evaluation.
 While it runs, the dashboard shows agents by department, code edits, tool
 calls by outcome, cycle durations, and the active pod's transcript live.
 Every run also appends JSONL logs to `history/` (`org_events`, `code_edits`,
@@ -401,8 +441,8 @@ python run_session.py --revisit
 **What happens:** Phase 1 re-clarifies the goal against the existing
 `MISSION.md`; Phase 2 continues the version number (v1 → v2 → …) and revises
 the mission; Phase 3 adds roles only (it never drops / overwrites an existing
-one); Phases 4–5 run as usual; then the org chart is re-saved to
-`state/org_chart.json` for the next revisit.
+one); Phases 4–8 (plan → staff → execute → evaluate → decide) run as usual;
+then the org chart is re-saved to `state/org_chart.json` for the next revisit.
 
 **What to look for:** the mission advancing to the next version, the existing
 roles preserved (only new roles added), and the org chart re-saved.

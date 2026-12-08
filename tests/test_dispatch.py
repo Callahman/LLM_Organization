@@ -1,9 +1,14 @@
-"""Unit tests for `runtime/dispatch.py` — Phase 4 top-down dispatch (Epic 4).
+"""Unit tests for `runtime/dispatch.py` — a **test-only re-export shim**
+(see Epic 3.2 / defect D9): production code calls `runtime/dispatch_common.py`
+directly (`runtime/session.py:951,968,986`), so this module exists only so the
+tests have a stable import surface.
 
-The leader decomposes the mission into department objectives -> department
-heads into team objectives -> managers into IC tasks -> ICs do the work in
-their team directories. Work propagates **up** in structured reports (bounded
-summaries + artifact pointers); no tier is skipped.
+It covers the decomposition chain that spans **Phase 4 (Plan)** — the leader
+decomposes the mission into department objectives, department heads into team
+objectives — **Phase 5 (Staff)** — managers into IC tasks — and **Phase 6
+(Execute)** — ICs do the work in their team directories. Work propagates
+**up** in structured reports (bounded summaries + artifact pointers); no tier
+is skipped.
 """
 
 from roles.base import Role
@@ -11,7 +16,7 @@ from roles.leader import make_leader
 from runtime.llm import StubBackend
 from runtime.llm_api import OpenAIOutputError
 from runtime.org import OrgState
-from runtime.dispatch import dispatch, mission_digest
+from runtime.dispatch_common import dispatch, mission_digest
 
 
 def _role(rid, architype, department="", team="", reports_to=None):
@@ -84,20 +89,39 @@ def test_head_generates_policy_before_managers(tmp_path, monkeypatch):
     backend.set_script("leader", [
         {"decomposition": {"department_objectives": [
             {"head_id": "head_analytics", "objective": "build the pipeline"}]}},
+        # leader+head pod (leader is the starter): agenda + close.
+        {"summary": "agenda set", "agenda": "clarify the department's mission"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
     ])
-    # The head's script: [policy, decomposition] — the first invoke is the
-    # policy generation, the second is the decomposition.
+    # The head's script: [pod speak, pod speak, policy, decomposition, pod
+    # agenda, pod close] — the leader+head pod (head is a member: 2 speaks)
+    # runs BEFORE the policy (its main call), then the head+manager pod (head
+    # is the starter: agenda + close) runs after the decomposition.
     backend.set_script("head_analytics", [
+        {"summary": "pod speak 1"},
+        {"summary": "pod speak 2"},
         {"policy": "ALWAYS use schema v2.", "policy_summary": "use schema v2",
          "summary": "policy set", "confidence": 0.9},
         {"decomposition": {"team_objectives": [
             {"manager_id": "mgr1", "objective": "build the ETL"}]}},
+        {"summary": "agenda set", "agenda": "clarify the team's mission"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
     ])
     backend.set_script("mgr1", [
+        {"summary": "pod speak 1"},
+        {"summary": "pod speak 2"},
         {"decomposition": {"ic_tasks": [
             {"ic_id": "ic1", "task": "write the extractor"}]}},
+        # manager+ic pod (mgr1 is the starter): agenda + close.
+        {"summary": "agenda set", "agenda": "clarify ic1's task"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
     ])
     backend.set_script("ic1", [
+        {"summary": "pod speak 1"},
+        {"summary": "pod speak 2"},
         {"summary": "extractor done",
          "work_path": "departments/analytics/pipelines/extractor.md"},
     ])
@@ -181,9 +205,9 @@ def test_dispatch_tolerates_leader_string_decomposition(tmp_path):
 
 
 def test_decomposition_list_tolerates_shapes():
-    """_decomposition_list() handles the shapes the real LLM free-forms: a dict
+    """_decomposition_list handles the shapes the real LLM free-forms: a dict
     (canonical), a bare list (collapsed), and a string/None (ignored)."""
-    from runtime.dispatch import _decomposition_list
+    from runtime.dispatch_common import _decomposition_list
     # Canonical: a dict with the key.
     assert _decomposition_list(
         {"decomposition": {"team_objectives": [{"objective": "x"}]}},
@@ -293,21 +317,50 @@ class _FlakyBackend:
 
 
 def _decomposition_scripts(backend):
-    """The leader -> head -> manager decomposition scripts (a single IC task)."""
+    """The leader -> head -> manager decomposition scripts (a single IC task).
+
+    The clarification pods (leader+head, head+manager, manager+ic) run BEFORE
+    each main call, so each role's script prepends its pod participation (the
+    starter does agenda + close; the member does 2 speaks) before its main-call
+    entry.
+    """
     backend.set_script("leader", [
         {"decomposition": {"department_objectives": [
             {"head_id": "head_analytics", "objective": "build the pipeline"},
         ]}},
+        # leader+head pod (leader is the starter): agenda + close.
+        {"summary": "agenda set", "agenda": "clarify the department's mission"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
     ])
     backend.set_script("head_analytics", [
+        # leader+head pod (head is a member): 2 speaks.
+        {"summary": "pod speak 1"},
+        {"summary": "pod speak 2"},
+        # The head's policy (its main call, Phase 4).
+        {"policy": "ALWAYS use schema v2.", "policy_summary": "use schema v2",
+         "summary": "policy set", "confidence": 0.9},
+        # The head's decomposition (Phase 4).
         {"decomposition": {"team_objectives": [
             {"manager_id": "mgr1", "objective": "build the ETL"},
         ]}},
+        # head+manager pod (head is the starter): agenda + close.
+        {"summary": "agenda set", "agenda": "clarify the team's mission"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
     ])
     backend.set_script("mgr1", [
+        # head+manager pod (manager is a member): 2 speaks.
+        {"summary": "pod speak 1"},
+        {"summary": "pod speak 2"},
+        # The manager's decomposition (its main call, Phase 5).
         {"decomposition": {"ic_tasks": [
             {"ic_id": "ic1", "task": "write the extractor"},
         ]}},
+        # manager+ic pod (mgr1 is the starter): agenda + close.
+        {"summary": "agenda set", "agenda": "clarify ic1's task"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
     ])
 
 
@@ -342,12 +395,21 @@ def test_dispatch_ic_corrective_retry_recovers():
     org, leader, head, mgr, ic = _org()
     inner = StubBackend()
     _decomposition_scripts(inner)
+    # Fix 2: the manager+ic pod's member speak is now contained INSIDE run_pod
+    # (not propagated out of it), so the pod does NOT abort — ic1 speaks in
+    # BOTH deliberation rounds (the clarification pod runs 2 rounds). ic1's
+    # first TWO failures are those two pod speaks (contained); its THIRD
+    # failure is the work invoke (first try). The corrective retry (nudge)
+    # then succeeds, consuming work_output at index 0 — the script is just
+    # [work_output] (the failed invokes consume no entries).
     inner.set_script("ic1", [
         {"summary": "extractor done",
          "work_path": "departments/analytics/pipelines/extractor.md"},
     ])
-    # ic1 fails ONCE (the corrective retry succeeds).
-    backend = _FlakyBackend(inner, fail_roles={"ic1"}, fail_times=1)
+    # ic1 fails THREE times: its first two invokes (the two pod speaks,
+    # contained) and its third invoke (the work, first try) — the corrective
+    # retry (nudge) then succeeds.
+    backend = _FlakyBackend(inner, fail_roles={"ic1"}, fail_times=3)
     mission = {"purpose": "a data pipeline", "success_criteria": ["works"],
                "scope": ["ETL"]}
     reports = dispatch(backend, org, leader, mission)
@@ -367,7 +429,7 @@ def test_invoke_ic_returns_error_on_persistent_failure():
     """_invoke_ic returns (None, error) when BOTH the initial invoke and the
     corrective retry fail — the error is a visible description (the caller
     records it in the upward report and continues)."""
-    from runtime.dispatch import _invoke_ic
+    from runtime.dispatch_common import _invoke_ic
     org, leader, head, mgr, ic = _org()
     inner = StubBackend()
     backend = _FlakyBackend(inner, fail_roles={"ic1"}, fail_times=99)
@@ -381,7 +443,7 @@ def test_invoke_ic_returns_error_on_persistent_failure():
 def test_invoke_ic_recovers_on_corrective_retry():
     """_invoke_ic returns (output, None) when the corrective retry succeeds —
     the first failure is transparent to the caller."""
-    from runtime.dispatch import _invoke_ic
+    from runtime.dispatch_common import _invoke_ic
     org, leader, head, mgr, ic = _org()
     inner = StubBackend()
     inner.set_script("ic1", [{"summary": "done", "confidence": 0.9}])

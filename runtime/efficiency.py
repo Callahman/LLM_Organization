@@ -1,4 +1,4 @@
-"""S22 — Efficiency trade-off in the Phase 3–6 loop.
+"""Efficiency trade-off in the Phase 3–8 loop.
 
 The incentive: if the mission can be completed with **LESS headcount / compute
 time**, that is **encouraged**. The key metric is **wall-clock uptime** (local
@@ -23,7 +23,7 @@ This module provides the **measurement + scoring**:
   (0-1), generalized for **BOTH** terminal and recurring goals.
 - :func:`efficiency_score` — the efficiency score
   ``E = M_satisfaction / (0.5·(T_total/T_ref) + 0.5·(C/C_ref))``.
-- :class:`EfficiencyMeter` — instruments the Phase 3–6 loop **per iteration**,
+- :class:`EfficiencyMeter` — instruments the Phase 3–8 loop **per iteration**,
   computes ``E`` with running-average refs over the last ``REF_WINDOW``
   iterations, and appends the per-iteration snapshot to
   ``history/efficiency_metrics.jsonl`` (auditable + the dashboard's Efficiency
@@ -38,9 +38,11 @@ import json
 import os
 import threading
 import time
+
+from runtime import paths
 from typing import Any, Dict, List, Optional, Tuple
 
-# S22: the efficiency floor (default ~0.4). When E < EFFICIENCY_FLOOR, the
+# the efficiency floor (default ~0.4). When E < EFFICIENCY_FLOOR, the
 # Leader must take a visible efficiency action (reduce headcount / automate a
 # recurring task / stop if the mission is satisfied).
 EFFICIENCY_FLOOR = 0.4
@@ -60,18 +62,18 @@ def compute_m_satisfaction(
     dispatch_results: Optional[List[Dict[str, Any]]],
     verdict: str,
 ) -> float:
-    """S22: the mission satisfaction ``M_satisfaction`` (0-1), generalized for
+    """the mission satisfaction ``M_satisfaction`` (0-1), generalized for
     **BOTH** terminal and recurring goals.
 
     A pragmatic, deterministic estimate (no model needed):
 
-    - The synthesis **verdict** sets the base (``complete`` -> 1.0,
+    - The evaluate **verdict** sets the base (``complete`` -> 1.0,
       ``continue`` -> 0.5, ``escalate`` -> 0.2).
     - **Terminal goals**: scaled by the fraction of the mission's success
       criteria that have supporting dispatched work (``coverage``).
     - **Recurring goals**: the verdict already reflects the cycle-target
-      attainment (a recurring goal is "met" when the synthesis says the cycle
-      target is reached) — so the base already carries it.
+      attainment (a recurring goal is "met" when the evaluate phase says the
+      cycle target is reached) — so the base already carries it.
 
     The result is clamped to ``[0, 1]``.
     """
@@ -104,7 +106,7 @@ def efficiency_score(
     t_ref: Optional[float],
     c_ref: Optional[float],
 ) -> float:
-    """S22: the efficiency score ``E``.
+    """the efficiency score ``E``.
 
     ``E = M_satisfaction / (0.5·(T_total/T_ref) + 0.5·(C/C_ref))``
 
@@ -130,7 +132,7 @@ def efficiency_score(
 # --- The per-iteration meter -------------------------------------------------
 
 class EfficiencyMeter:
-    """S22: instruments the Phase 3–6 loop **per iteration** and computes the
+    """instruments the Phase 3–8 loop **per iteration** and computes the
     efficiency score ``E``.
 
     Per iteration it records:
@@ -162,6 +164,9 @@ class EfficiencyMeter:
         history_dir: str = "history",
         floor: float = EFFICIENCY_FLOOR,
     ):
+        # Anchor at construction (call time, not import time) so the fixture's
+        # PROJECT_ROOT repoint applies (runtime/paths.py).
+        history_dir = paths.anchored(history_dir)
         self.history_dir = history_dir
         self.floor = floor
         self._log_path = os.path.join(history_dir, "efficiency_metrics.jsonl")
@@ -279,13 +284,13 @@ class EfficiencyMeter:
             return self._last
 
     def panel_text(self) -> str:
-        """Render the latest snapshot as text for the Leader's Phase 5/6 context
+        """Render the latest snapshot as text for the Leader's Phase 7/8 context
         (the full breakdown + ``E`` + the mandate to keep ``E`` high)."""
         snap = self.last()
         if snap is None:
             return ""
         lines = [
-            "EFFICIENCY (S22) — per-iteration breakdown (wall-clock, local "
+            "EFFICIENCY — per-iteration breakdown (wall-clock, local "
             "compute):"
         ]
         lines.append(

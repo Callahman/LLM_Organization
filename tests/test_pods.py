@@ -1,5 +1,5 @@
 """Unit tests for `runtime/pods.py` — the §2.8 worked example end-to-end
-(Epic 5 Definition of Done).
+( Definition of Done).
 
 The IC's pod rejects the department head (2-tier spread); the manager's second
 pod carries the first pod's **decision artifact** up; the IC (starter) manages
@@ -113,7 +113,34 @@ def test_deadlock_detection(tmp_path):
     assert "deadlock" in pod.closed_reason
 
 
-# --- Story 7 (A2/B13/B14): pod context & lifecycle bounding ----------------
+def test_pod_close_failure_is_contained():
+    # Fix 2: a close invoke failure is visible, never fatal — the pod closes
+    # with a low-confidence, empty decision (a visible `invoke_failed` note in
+    # the transcript) instead of taking down the whole session.
+    roles = _roles()
+    pod = pods.form_pod(roles, "ic1", ["ic1", "mgr1"], "schema change")
+
+    class _CloseFailsBackend:
+        """A backend whose close invoke raises (to test Fix 2 containment)."""
+        def invoke(self, role, context, reasoning=None, phase=None, **kwargs):
+            if ": close" in context:
+                raise RuntimeError("simulated close failure")
+            if ": agenda" in context:
+                return {"summary": "agenda set", "agenda": "decide"}
+            return {"summary": "speak summary"}
+
+    backend = _CloseFailsBackend()
+    # Must NOT raise (Fix 2 containment).
+    pods.run_pod(backend, pod, max_rounds=1)
+    # The pod closed with a low-confidence, empty decision.
+    assert pod.decision == ""
+    assert "close failed" in pod.rationale
+    assert "close failed" in pod.closed_reason
+    # A visible note is in the transcript.
+    assert any(e.get("kind") == "invoke_failed" for e in pod.transcript)
+
+
+# ---: pod context & lifecycle bounding ----------------
 
 
 def test_pod_ctx_token_bounded():
@@ -137,8 +164,10 @@ def test_pod_ctx_token_bounded():
 def test_chained_pod_skipped_on_empty_decision(tmp_path, monkeypatch):
     # (b) Chained pod skipped on empty decision: a first pod with an empty
     # decision -> the chained pod is not formed (assert via a stub that the
-    # chained run_pod is not called).
-    import runtime.dispatch as d
+    # chained run_pod is not called). _check_pod_triggers (and its run_pod
+    # lookup) live in runtime.dispatch_pods after the Epic 3.1b split
+    # (runtime.dispatch_common is now a re-export facade).
+    import runtime.dispatch_pods as d
     roles = _roles()
     org = OrgState(history_dir=str(tmp_path))
     for r in roles.values():
@@ -187,10 +216,10 @@ def test_pod_wall_clock_budget(monkeypatch):
     assert pod.closed_reason == "pod wall-clock budget exceeded"
 
 
-# --- Solo pods track any role's out-of-pod work (Story 21) ------------------
+# --- Solo pods track any role's out-of-pod work ------------------
 
 def test_form_solo_pod_any_role():
-    # A non-leader role (a manager) can form a solo pod (Story 21) — the pod
+    # A non-leader role (a manager) can form a solo pod — the pod
     # has the role as both starter and sole member, and the id is stable per
     # (role, activity).
     mgr = _role("mgr1", "manager", "analytics", "pipelines")
@@ -213,8 +242,10 @@ def test_solo_tracker_records_non_leader_role(tmp_path):
                    {"summary": "did the work"}, role=ic)
     pod = tracker.pod_for("p4", "Phase 4: IC work", role=ic)
     assert pod.id == f"solo_{ic.id}_p4"
-    # The transcript file is written (like the leader's).
-    path = os.path.join(str(tmp_path), f"{pod.id}.jsonl")
+    # The transcript file is written (like the leader's) — the file name is the
+    # sanitized pod id (a pod id can contain path-unsafe characters).
+    path = os.path.join(str(tmp_path),
+                        f"{pods._safe_pod_filename(pod.id)}.jsonl")
     assert os.path.exists(path)
     with open(path, "r", encoding="utf-8") as f:
         entries = [json.loads(ln) for ln in f if ln.strip()]
@@ -236,7 +267,9 @@ def test_solo_tracker_leader_behavior_preserved(tmp_path):
     pod = tracker.pod_for("p1", "Phase 1: intake")
     assert pod.id == f"solo_{leader.id}_p1"
     assert pod.starter is leader
-    path = os.path.join(str(tmp_path), f"{pod.id}.jsonl")
+    # The transcript file is written (the file name is the sanitized pod id).
+    path = os.path.join(str(tmp_path),
+                        f"{pods._safe_pod_filename(pod.id)}.jsonl")
     assert os.path.exists(path)
 
 

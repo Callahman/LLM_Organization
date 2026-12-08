@@ -1,34 +1,46 @@
 # Organization
 
 A **company of LLM agents** that takes an initial prompt and, through a
-bounded pipeline of intake → mission → org bootstrap → execution → synthesis
-→ evaluation, produces a coherent, **auditable** record of work — with
-strict visibility/communication/pod invariants enforced by construction.
+bounded pipeline of intake → mission → org bootstrap → plan → staff →
+execute → evaluate → decide, produces a coherent, **auditable** record of
+work — with strict visibility/communication/pod invariants enforced by
+construction.
 
-The design is specified in `Organization_Outline.md`; the build is tracked in
-`EXECUTION_CHECKLIST.md`; the initial setup and deployment steps (on your
-machine) are in `SETUP.md`.
+The initial setup and deployment steps (on your machine) are in `SETUP.md`;
+the open issues and their implementation plans are in `ADDRESSING_ISSUES.md`.
 
-## The pipeline (Phases 1–6)
+## The pipeline (Phases 1–8)
+
+Phases **1–3 run once**; phases **4–8 iterate** for up to `MAX_ITERATIONS`
+passes (default 2, `run_session.py:273`) — or until the Decide phase says the
+deliverable is genuinely polished. The stop is **bounded** (the iteration cap)
+**and goal-based** (the Leader can stop early on "complete").
 
 1. **Intake** — the Leader asks clarifying questions until it is confident
    (or marks assumptions at the question budget).
-2. **Mission codification** — the Leader drafts `MISSION.md`; the user
+2. **Mission** — the Leader drafts `MISSION.md`; the user
    approves (the only write path to the mission).
-3. **Org bootstrap + resourcing** — department heads are proposed, HR
-   reviews, directories/policies are created; required departments
-   (HR, Safety, Morality) are always present.
-4. **Top-down dispatch** — leader → heads → managers → ICs; work propagates
+3. **Org bootstrap + resourcing** — department heads are proposed, the
+   **governance** department reviews, directories/policies are created; the
+   required `governance` department (`runtime/org.py:45`) is always present.
+   It consolidates safety, morality, and HR resourcing into one supervisor
+   that runs at the end of each iteration's work, listens to the pods, and
+   interrupts on misbehavior.
+4. **Plan** — the Leader decomposes the mission; department heads set
+   policies, decompose into teams, and hire managers.
+5. **Staff** — per-team managers decompose work into IC tasks and hire ICs.
+6. **Execute** — leader → heads → managers → ICs; work propagates
    up in structured reports (the leader never reads code).
-5. **Synthesis** — the Leader checks progress against the mission's success
+7. **Evaluate** — the Leader checks progress against the mission's success
    criteria.
-6. **Evaluation** — a bounded **continue/complete** decision (the
-   self-improving loop).
+8. **Decide** — a bounded **continue/complete** decision (the
+   self-improving loop). The iteration cap is checked **here**, not in
+   Execute.
 
 ## Process diagram
 
 The full process — entry points → configuration → the LLM backend chain → the
-6-phase pipeline → state files → observability. Cylinder nodes `[(…)]` are
+8-phase pipeline → state files → observability. Cylinder nodes `[(…)]` are
 on-disk state files; the backend-chain subgraph shows the **call flow**
 (outermost wrapper → innermost raw backend).
 
@@ -44,20 +56,24 @@ flowchart TD
     CFG["runtime/config.py<br/>load_config()"]
     MKB["runtime/llm_api.py<br/>make_backend()"]
 
-    subgraph BACKEND["LLM backend chain (built by session.build_backend)<br/>call flow: outermost → innermost"]
+    subgraph BACKEND["LLM backend chain<br/>assembled by session.build_backend + Session.__init__<br/>call flow: outermost → innermost"]
+        CK["CheckpointBackend<br/>(work-item crash recovery)"]
+        TM["TimingBackend<br/>(per-role / per-dept wall clock)"]
         MB["MemoryBackend<br/>(isolated per-role memory)"]
         RB["RoutingBackend<br/>(complexity routing + thinking budget)"]
         TB["TimeoutBackend<br/>(idle timeout + wall-clock backstop)"]
         RAW["raw backend<br/>OpenAIBackend (api) / StubBackend (stub)"]
     end
 
-    subgraph PIPE["6-phase pipeline (runtime/session.py)"]
+    subgraph PIPE["8-phase pipeline (runtime/session.py)<br/>Phases 1-3 run once; 4-8 iterate"]
         P1["Phase 1 · Intake<br/>clarifying Q&A"]
         P2["Phase 2 · Mission<br/>draft + user approval"]
         P3["Phase 3 · Org bootstrap<br/>+ resourcing"]
-        P4["Phase 4 · Dispatch<br/>top-down + upward reports"]
-        P5["Phase 5 · Synthesis<br/>verdict"]
-        P6["Phase 6 · Evaluation<br/>continue / complete"]
+        P4["Phase 4 · Plan<br/>leader decomposition +<br/>dept policies / team caps"]
+        P5["Phase 5 · Staff<br/>IC decomposition + hiring"]
+        P6["Phase 6 · Execute<br/>top-down + upward reports"]
+        P7["Phase 7 · Evaluate<br/>progress vs mission"]
+        P8["Phase 8 · Decide<br/>continue / complete"]
     end
 
     MISSION[("MISSION.md")]
@@ -82,16 +98,18 @@ flowchart TD
     ENV --> MKB
     CFG --> RS
     MKB --> RAW
-    RS --> MB
+    RS --> CK
+    CK --> TM
+    TM --> MB
     MB --> RB
     RB --> TB
     TB --> RAW
 
     RS --> P1
     P1 --> P2 --> P3 --> P4
-    P4 --> P5 --> P6
-    P6 -->|continue (bounded by MAX_ITERATIONS)| P4
-    P6 -->|complete| DONE
+    P4 --> P5 --> P6 --> P7 --> P8
+    P8 -->|continue (bounded by MAX_ITERATIONS)| P4
+    P8 -->|complete| DONE
 
     P2 -->|approve (only write path)| MISSION
     P3 --> DEPT
@@ -100,7 +118,8 @@ flowchart TD
     P2 --> HIST
     P3 --> HIST
     P4 --> HIST
-    P4 --> PODS
+    P6 --> PODS
+    P7 --> PODS
     MB --> MEM
     RS --> CKPT
 
@@ -126,7 +145,8 @@ further — it **revisits the current mission**:
    revises the existing mission.
 3. **Org bootstrap** runs additively — it only adds roles, never drops or
    overwrites one that already exists.
-4. **Dispatch + synthesis** run as usual, then the org chart is re-saved to
+4. **Plan → Staff → Execute → Evaluate → Decide** run as usual (the
+   iterating half of the pipeline), then the org chart is re-saved to
    `state/org_chart.json` for the next revisit.
 
 To start from a clean slate, run `python reset_org.py --yes` (it wipes
@@ -147,21 +167,42 @@ trails).
 ## Layout
 
 ```
-MISSION.md            the global mission markdown (Leader-owned)
-org/                  tier math + the rule checks
-roles/                role contracts (base, leader)
+MISSION.md            the global mission markdown (Leader-owned, generated)
+ARCHITECTURE.md       orientation: phase->module->state table + "where does
+                      behavior live" lookup  <-- start here
+org/                  tier math + the rule checks        -> org/README.md
+roles/                role contracts (base, leader, worker) -> roles/README.md
 departments/          one directory per department (policy + team dirs)
-runtime/              the session runtime (llm, intake, mission, org,
-                      dispatch, pods, context, history, session)
+runtime/              the session runtime - 31 modules -> runtime/README.md
+                      (the complete per-module map is the docstring of
+                      `runtime/__init__.py`)
 pods/                 transcripts + decision artifacts
+prompts/              prompt templates used by the LLM calls -> prompts/README.md
 state/role_memory/    per-role memory (persistent across runs)
 state/org_chart.json  the saved org chart (loaded on a --revisit run)
 history/              audit trail (intake, mission edits, org events, ...)
 archives/             rolled-over sessions (size-capped)
+automations/          scheduled / automated tasks
 reports/              offloading plans + evaluation reports
 observability/        read-only dashboard (operator-owned, agent-write-locked)
-tests/                unit tests (offline, deterministic)
+                      -> observability/README.md
+tests/                unit tests (offline, deterministic) -> tests/README.md
+conftest.py           pytest fixtures (temp dirs, offline backend)
+run_session.py        main entry point (--interactive / --revisit / --dry-run)
+reset_org.py          wipe generated state and restart (--yes)
+run_org.bat           Windows one-shot launcher (KoboldCpp + pipeline + dashboard)
+verify_work.py        post-run verification
+requirements.txt      third-party deps (core is stdlib-only)
+.env.example          configuration template
+SETUP.md              setup & deployment steps
+ADDRESSING_ISSUES.md  open issues + implementation plans
+AUDIT_PLAN.md         the repo audit: epics, stories, tasks + progress
 ```
+
+Six directories carry a `README.md` — `org/`, `roles/`, `runtime/`, `prompts/`,
+`observability/`, `tests/`. Each is ≤150 lines and written for a reader who has
+never seen the repo. `ARCHITECTURE.md` is the root-level orientation doc; the six
+READMEs are the detail behind it.
 
 ## Offline by design
 

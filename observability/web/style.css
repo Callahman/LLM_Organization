@@ -94,9 +94,53 @@ main {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
-  grid-auto-rows: 280px;   /* each tile is 280px tall */
+  grid-auto-rows: auto;    /* rows size to their content (the cards carry a
+                              min-height so they don't collapse) */
   align-items: stretch;
 }
+
+/* C: the "Now" section (the active/current views — the model stream, the
+   active pod, the current phase) + the collapsible "Trends" section (the
+   iteration-wide views). Both span the full width. */
+.now-section,
+.trends-section {
+  grid-column: span 2;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
+}
+
+/* C: the collapsible "Trends" section (a native <details> element — the
+   user expands it when they want the longer-term picture). */
+.trends-details {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.trends-details > summary {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.trends-details > summary::-webkit-details-marker { display: none; }
+.trends-details > summary::before {
+  content: "▸ ";
+  color: var(--muted);
+}
+.trends-details[open] > summary::before { content: "▾ "; }
 
 .card {
   background: var(--card);
@@ -104,7 +148,8 @@ main {
   border-radius: 10px;
   padding: 12px 14px;
   min-width: 0;
-  min-height: 0;
+  min-height: 220px;   /* the cards carry a min-height so they don't collapse
+                          under grid-auto-rows: auto */
   display: flex;
   flex-direction: column;
 }
@@ -227,7 +272,7 @@ canvas {
   color: var(--muted);
 }
 
-/* A3: caption under a chart heading (e.g. the tool-calls -> code-edits link). */
+/* A3: caption under a chart heading (e.g. the tool-calls -> code-volume link). */
 .chart-caption {
   margin: -4px 0 6px;
   font-size: 11px;
@@ -253,7 +298,7 @@ canvas {
   white-space: nowrap;
 }
 
-/* Story 22: the efficiency panel (per-role / per-department invoke time). */
+/* the efficiency panel (per-role / per-department invoke time). */
 .efficiency-panel {
   flex: 1 1 auto;
   min-height: 0;
@@ -350,6 +395,129 @@ canvas {
 .level-head { background: #4cc9f0; }
 .level-manager { background: #80ed99; }
 .level-ic { background: #b388ff; }
+
+/* item 7: the generic time-series hover tooltip (each series' value at the
+   nearest x, with its legend label + color swatch). */
+.ts-tooltip {
+  position: fixed;
+  z-index: 50;
+  display: none;
+  background: #1b2334;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font-size: 11px;
+  max-width: 320px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+.ts-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.5;
+}
+.ts-tip-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex: none;
+}
+.ts-tip-label { color: var(--text); flex: 1; }
+.ts-tip-val { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* item 6: the org-flow panel (the 8-phase flow + current phase + active
+   roles). */
+.org-flow { padding: 6px 0; }
+.org-flow.busy { color: var(--text); }
+.org-stepper {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.org-step {
+  display: inline-block;
+  min-width: 26px;
+  text-align: center;
+  padding: 3px 7px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--card);
+}
+.org-step-done { color: #80ed99; border-color: #2c4a3a; }
+.org-step-current {
+  color: #0b1020;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.org-step-sep { color: var(--muted); font-size: 12px; }
+/* B ("moving vs stuck"): the phase-age line — "phase N for Xs" + "last
+   invocation Xs ago" (a stale phase is visibly stuck). */
+.org-phase-age {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.org-phase-elapsed {
+  color: var(--accent);
+  font-weight: 600;
+}
+.org-inv-age { color: var(--muted); }
+.org-inv-age.stale { color: #ffd166; }
+/* D ("in-progress iteration values"): the partial phase durations for the
+   current cycle (the phases that have started but not finished). */
+.org-in-progress {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 8px;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.org-cycle {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+/* the cycle-level summaries (one row per cycle, with the per-iteration
+   wall-clock duration + the role count) — the org-flow panel's cycle history
+   (one row per cycle, not one row per phase). */
+.org-cycle-history {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+.org-cycle-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+.org-cycle-id { color: var(--text); font-weight: 700; }
+.org-cycle-dur { color: var(--muted); }
+.org-cycle-hc { color: var(--muted); }
+.org-roles { display: flex; flex-direction: column; gap: 4px; }
+.org-role-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.org-role-id { font-weight: 700; color: var(--text); flex: none; }
+.org-role-dept { color: var(--muted); flex: none; }
+.org-role-task { color: var(--muted); flex: 1; }
+.org-empty { color: var(--muted); font-size: 12px; padding: 4px 0; }
 
 @media (max-width: 900px) {
   main {

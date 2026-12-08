@@ -7,7 +7,13 @@
 - **Size-capped archives**: oldest moved first; beyond the cap, oldest deleted.
 - **Cross-team-read log**: who read what, why (the duplication-check reads).
 - **Halt-event log**: Safety/Morality halts.
-- **Evaluation reports**: Phase 6 self-improving loop output.
+- **Evaluation reports**: Phase 8 self-improving loop output.
+
+Not everything that lands in `history/` goes through this module:
+`org_model.py::OrgState.log_event` writes `history/org_events.jsonl` **directly**
+(bypassing `HistoryStore`, so it is not rotation-managed), and `intake.py`,
+`mission.py`, and `timing.py` likewise append their own `.jsonl` files. The full
+ownership table is in `runtime/README.md` ("State-file ownership").
 """
 
 from __future__ import annotations
@@ -17,6 +23,37 @@ import os
 import threading
 import time
 from typing import Any, Dict, List, Optional
+
+from runtime.atomic import safe_rename
+from runtime import paths
+
+
+# The role-hierarchy level derived from the architype (Leader/Head/Manager/IC)
+# — the "level in hierarchy" the invocations log records alongside the architype.
+HIERARCHY_LEVEL = {
+    "leader": "Leader",
+    "department_head": "Head",
+    "manager": "Manager",
+    "ic": "IC",
+}
+
+
+def _role_identity(role: Any) -> Dict[str, Any]:
+    """The FULL role identity for the invocations log: the role name (id), its
+    level in the hierarchy (Leader/Head/Manager/IC), its architype, its
+    sub-architype, its department, its team, and its personality — so the
+    dashboard can segment invocations by the role's full identity, not just the
+    role id. Every field is read defensively (a role may be a partial object)."""
+    architype = getattr(role, "architype", "") or ""
+    return {
+        "name": getattr(role, "id", "") or "",
+        "level": HIERARCHY_LEVEL.get(architype, architype or "unknown"),
+        "architype": architype or "unknown",
+        "sub_architype": getattr(role, "sub_architype", "") or "",
+        "department": getattr(role, "department", "") or "",
+        "team": getattr(role, "team", "") or "",
+        "personality": getattr(role, "personality", "") or "",
+    }
 
 
 class HistoryStore:
@@ -31,12 +68,16 @@ class HistoryStore:
         archive_cap_mb: int = 1024,
         max_log_bytes: int = 5 * 1024 * 1024,
     ):
+        # Anchor at construction (call time, not import time) so the fixture's
+        # PROJECT_ROOT repoint applies (runtime/paths.py).
+        history_dir = paths.anchored(history_dir)
+        archives_dir = paths.anchored(archives_dir)
         self.history_dir = history_dir
         self.archives_dir = archives_dir
         self.window_sessions = window_sessions
         self.archive_cap_mb = archive_cap_mb
         self.max_log_bytes = max_log_bytes
-        # Story 9 (B5): serialize all appends (and the rotation) so no two
+        # serialize all appends (and the rotation) so no two
         # writers interleave or double-rotate (a zombie thread or a future
         # concurrent-LLM-call refactor would otherwise create same-file races).
         self._lock = threading.Lock()
@@ -47,7 +88,7 @@ class HistoryStore:
 
     def _append(self, filename: str, record: Dict[str, Any]) -> str:
         path = os.path.join(self.history_dir, filename)
-        # Story 9 (B5): serialize the size-check + rotation + write so no two
+        # serialize the size-check + rotation + write so no two
         # writers interleave or double-rotate (the check-then-act at the size
         # check was racy).
         with self._lock:
@@ -67,7 +108,10 @@ class HistoryStore:
         n = 1
         while os.path.exists(f"{base}.{n}{ext}"):
             n += 1
-        os.replace(path, f"{base}.{n}{ext}")
+        # os.replace, falling back to copy+remove if the DSH sandbox denies the
+        # rename (rotation is maintenance — a denied rename must not crash the
+        # append path).
+        safe_rename(path, f"{base}.{n}{ext}")
 
     # --- invocation (reasoning) log ----------------------------------------
 
@@ -77,16 +121,27 @@ class HistoryStore:
         phase: int,
         requested: str,
         granted: str,
+        department: str = "",
+        role: Optional[Any] = None,
     ) -> str:
         """Record a role invocation and the reasoning level requested vs
-        granted (the audit trail for where "thinking" was used). Carries a `ts`
-        so the dashboard can chart granted-level distribution over time (A0)."""
-        return self._append(
-            "invocations.jsonl",
-            {"role": role_id, "phase": phase,
-             "requested": requested, "granted": granted,
-             "ts": time.time()},
-        )
+        granted (the audit trail for where "thinking" was used). Carries the
+        role's **full identity** (when `role` is the `Role` object): the role
+        name (id), its level in the hierarchy (Leader/Head/Manager/IC), its
+        architype, its sub-architype, its department, its team, and its
+        personality — so the dashboard can segment invocations by the role's
+        full identity, not just the role id. Also carries a `ts` so the
+        dashboard can chart granted-level distribution over time (A0). When
+        `role` is None only the role id (+ the explicit `department`) is
+        recorded (backward compatibility)."""
+        rec = {"role": role_id, "phase": phase,
+               "requested": requested, "granted": granted,
+               "ts": time.time()}
+        if role is not None:
+            rec.update(_role_identity(role))
+        elif department:
+            rec["department"] = department
+        return self._append("invocations.jsonl", rec)
 
     # --- decision journal --------------------------------------------------
 
@@ -125,6 +180,21 @@ class HistoryStore:
              "ok": bool(ok), "error": error, "department": department},
         )
 
+    def log_code_volume(self, role_id: str, path: str, file_type: str,
+                        lines: int, department: str = "") -> str:
+        """Record one applied code write's volume (``history/code_volume.jsonl``)
+        — the source for the "code volume over time" metric (item 10). ``lines``
+        is the number of **physical** lines in the written file; ``file_type`` is
+        the extension (``.md``, ``.py``, ``.json``, ...). Carries ``department``
+        so the dashboard can segment volume by team without re-deriving it from
+        the path."""
+        return self._append(
+            "code_volume.jsonl",
+            {"ts": time.time(), "role": role_id, "path": path,
+             "file_type": file_type, "lines": int(lines),
+             "department": department},
+        )
+
     def log_tool_call(self, stat: Dict[str, Any]) -> str:
         """Record one backend call's stats (``history/tool_calls.jsonl``) —
         ``{ts, role, mode, outcome, error, latency}``; the source for the
@@ -133,19 +203,22 @@ class HistoryStore:
 
     def log_stream(self, stream_id: str, role_id: str, model: str,
                    kind: str, text: str, label: str = "",
-                   reasoning: str = "") -> str:
+                   reasoning: str = "", max_chars: int = 200) -> str:
         """Record one chunk of a model call's streamed output
         (``history/stream.jsonl``) — ``{ts, stream_id, role, model, kind,
         text, label, reasoning}``; ``kind`` is ``thinking`` / ``content`` /
         ``tool_call``. ``label`` is the role's full label (id · sub_architype
         · (personality) · department); ``reasoning`` is the level actually
         used (HIGH/MEDIUM/LOW). The source for the dashboard's live "model
-        stream" window (short-term)."""
+        stream" window (short-term). The per-chunk ``text`` is capped at
+        ``max_chars``: the dashboard accumulates chunks per kind, so capping
+        the chunk text keeps the live window useful while bounding the file
+        (the 91-minute run's uncapped per-chunk log was ~23MB)."""
         return self._append(
             "stream.jsonl",
             {"ts": time.time(), "stream_id": stream_id, "role": role_id,
-             "model": model, "kind": kind, "text": text, "label": label,
-             "reasoning": reasoning},
+             "model": model, "kind": kind, "text": text[:max_chars],
+             "label": label, "reasoning": reasoning},
         )
 
     def log_cycle(self, phase: int, cycle: int, started: float,
@@ -156,6 +229,37 @@ class HistoryStore:
             "cycles.jsonl",
             {"ts": ended, "phase": phase, "cycle": cycle,
              "started": started, "duration": round(ended - started, 3)},
+        )
+
+    def log_headcount(self, headcount: int, event: str, role_id: str,
+                      department: str = "") -> str:
+        """Record a headcount snapshot on a resourcing event (hire/fire) —
+        ``history/headcount.jsonl`` (``{ts, headcount, event, role,
+        department}``). The source for the dashboard's headcount-over-time
+        plot: a point on **every** hire and fire, so the plot updates
+        continuously instead of once per phase (the per-phase sampling in
+        ``efficiency_metrics.jsonl`` only moves on a phase boundary)."""
+        return self._append(
+            "headcount.jsonl",
+            {"ts": time.time(), "headcount": int(headcount), "event": event,
+             "role": role_id, "department": department},
+        )
+
+    def log_cycle_summary(self, cycle: int, started: float, ended: float,
+                          phases: Dict[int, float], headcount: int,
+                          verdict: str) -> str:
+        """Record one **cycle-level** summary (``history/cycle_summaries.jsonl``)
+        — ``{ts, cycle, started, ended, duration, phases, headcount,
+        verdict}``. The source for the dashboard's org-flow panel: **one row
+        per cycle** (the per-phase rows in ``cycles.jsonl`` make the flow look
+        like it has too many cycles — a 3-cycle run renders ~15 rows).
+        ``duration`` is the wall-clock span of the whole iteration (Phases
+        4-8), and ``phases`` is the per-phase breakdown (``{phase: seconds}``)."""
+        return self._append(
+            "cycle_summaries.jsonl",
+            {"ts": ended, "cycle": cycle, "started": started, "ended": ended,
+             "duration": round(ended - started, 3), "phases": phases,
+             "headcount": int(headcount), "verdict": verdict},
         )
 
     # --- halt-event log ----------------------------------------------------
@@ -172,7 +276,7 @@ class HistoryStore:
     # --- evaluation reports ------------------------------------------------
 
     def write_evaluation_report(self, report: Dict[str, Any]) -> str:
-        """Write a Phase 6 evaluation report to `reports/evaluation/`."""
+        """Write a Phase 8 evaluation report to `reports/evaluation/`."""
         eval_dir = os.path.join(
             os.path.dirname(self.history_dir), "reports", "evaluation"
         )
@@ -202,7 +306,10 @@ class HistoryStore:
             old = files[moved]
             src = os.path.join(self.history_dir, old)
             dst = os.path.join(self.archives_dir, old)
-            os.replace(src, dst)
+            # os.replace, falling back to copy+remove if the DSH sandbox denies
+            # the rename (the archive window is maintenance — a denied rename
+            # must not crash the end-of-run maintain()).
+            safe_rename(src, dst)
             moved += 1
         return moved
 

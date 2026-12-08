@@ -28,6 +28,25 @@ from runtime.llm_api import make_backend
 from runtime.session import Session
 from roles.leader import make_leader
 
+# the 8-phase process (phase number -> name) — used by the visible
+# run-mode / result logging so the phases are shown by name, not just number.
+PHASE_NAMES = {
+    1: "Intake",
+    2: "Mission",
+    3: "Org bootstrap",
+    4: "Plan",
+    5: "Staff",
+    6: "Execute",
+    7: "Evaluate",
+    8: "Decide",
+}
+
+
+def _phase_label(n) -> str:
+    """Format a phase number with its name (e.g. ``Phase 4 (Plan)``)."""
+    name = PHASE_NAMES.get(n)
+    return f"Phase {n} ({name})" if name else f"Phase {n}"
+
 
 def _unattended_callbacks():
     """Auto-answer / auto-approve (a bounded, unattended smoke run)."""
@@ -75,45 +94,64 @@ def _interactive_callbacks():
 
 
 def _decide_run_mode(args, mission_path, checkpoint_path):
-    """S15/S16: decide the run mode (fresh vs revisit) + the resume point.
+    """Decide the run mode (fresh vs revisit) + the resume point.
 
-    The default mode is **revisit** (S15: ``run_session.py`` defaults to
+    The default mode is **revisit** (``run_session.py`` defaults to
     ``--revisit`` when no mode flag is given). Returns
-    ``(mode, resume_point, resume_from_phase)`` where:
+    ``(mode, resume_point, resume_from_phase, work_items_state)`` where:
 
     - ``mode`` is ``"fresh"`` or ``"revisit"``.
     - ``resume_point`` is a string describing where the run starts (for the
       visible log).
     - ``resume_from_phase`` is the phase to start from (1 for a fresh run or a
       revisit with no checkpoint; 4 for a revisit from a checkpoint at phase 3
-      or 4, which skips Phases 1-3).
+      or later, which skips Phases 1-3).
+    - ``work_items_state`` is the checkpoint's work-item recovery state
+      (``{"completed_work_items", "current_work_item"}``) for a resume from a
+      checkpoint, or ``None`` for a fresh run / a revisit with no checkpoint.
+      ``Session.run`` seeds the work-item tracker from it (so completed work
+      items are skipped on resume — exact next-role resumption).
 
     Precedence:
     1. ``--fresh`` (explicit) -> fresh.
-    2. ``MISSION.md`` absent -> fresh (S16: clear the environment).
+    2. ``MISSION.md`` absent -> fresh (clear the environment).
     3. ``checkpoint.json`` present -> revisit from the checkpointed phase/cycle.
     4. no checkpoint -> revisit from the last phase (re-clarify from Phase 1).
     """
     if getattr(args, "fresh", False):
-        return "fresh", "Phase 1 (fresh, --forced)", 1
+        return "fresh", "Phase 1 (fresh, --forced)", 1, None
     if not os.path.exists(mission_path):
-        return "fresh", "Phase 1 (fresh, no MISSION.md)", 1
+        return "fresh", "Phase 1 (fresh, no MISSION.md)", 1, None
     if os.path.exists(checkpoint_path):
         cp_phase, cp_cycle = 3, 0
+        work_items_state = None
         try:
             with open(checkpoint_path, encoding="utf-8") as f:
                 cp = json.load(f)
             cp_phase, cp_cycle = cp.get("phase", 3), cp.get("cycle", 0)
-        except (OSError, ValueError):
-            pass
-        # A checkpoint at phase 3 or 4 -> resume from Phase 4 (skip Phases
-        # 1-3; the org + mission are loaded, the dispatch continues).
+            # the work-item recovery state (completed departments / teams /
+            # ICs + the in-progress one) — seeded into the work-item tracker
+            # so completed work items are skipped on resume.
+            work_items_state = {
+                "completed_work_items": cp.get("completed_work_items", {}),
+                "current_work_item": cp.get("current_work_item"),
+            }
+        except (OSError, ValueError) as e:
+            # Visible: a corrupt / unreadable checkpoint is not silently
+            # ignored — the operator sees it and knows the run falls back to
+            # the default resume point (phase 3).
+            print(f"[checkpoint] corrupt/unreadable checkpoint at "
+                  f"{checkpoint_path} ({e}) — falling back to the default "
+                  f"resume point (phase 3)")
+        # A checkpoint at phase 3 or later -> resume from Phase 4 (skip
+        # Phases 1-3; the org + mission are loaded, the dispatch continues,
+        # and the completed work items are skipped).
         resume_from_phase = 4 if cp_phase >= 3 else cp_phase + 1
         return ("revisit",
                 f"checkpoint phase {cp_phase}, cycle {cp_cycle}",
-                resume_from_phase)
+                resume_from_phase, work_items_state)
     return ("revisit",
-            "last phase (no checkpoint, re-clarify from Phase 1)", 1)
+            "last phase (no checkpoint, re-clarify from Phase 1)", 1, None)
 
 
 def main() -> None:
@@ -129,20 +167,20 @@ def main() -> None:
              "continue the mission version (Phase 2), bootstrap additively "
              "(Phase 3), and re-save the org chart. Roles remember prior "
              "runs (their memory is loaded from / saved to disk). This is the "
-             "DEFAULT mode (S15) — it resumes the current mission from the "
+             "DEFAULT mode — it resumes the current mission from the "
              "last checkpoint / last phase.")
     parser.add_argument(
         "--fresh", action="store_true",
-        help="S15: force a FRESH run (clear the generated state first, then "
+        help="Force a FRESH run (clear the generated state first, then "
              "start from Phase 1) — overrides the default --revisit mode. Use "
              "this to start a brand-new mission.")
     parser.add_argument(
         "--dry-run", action="store_true",
-        help="D7: preview what a run would do without mutating the org's "
-              "state — the run's audit trail (history/, departments/, state/, "
-              "MISSION.md, pods/) is written to a throwaway temp dir instead, "
-              "so the real org is left untouched. The pipeline still runs "
-              "end-to-end (you see the hires / mission draft / phases).")
+        help="D7: preview what a run would do — the pipeline runs end-to-end "
+              "against the REAL project (no throwaway temp dir), so its state "
+              "(history/, departments/, state/, MISSION.md, pods/) is written "
+              "to the real project. You see the hires / mission draft / "
+              "phases, and can inspect the actual artifacts a run produces.")
     parser.add_argument(
         "--prompt", default="", 
         help="your request to spin up the org (e.g. 'Build a data pipeline "
@@ -173,30 +211,31 @@ def main() -> None:
     # (before, only the two timeout backstops were passed and the rest used
     # hardcoded defaults). Unknown/unused .env keys produce a visible warning.
     config = load_config()
-    # D7: --dry-run previews a run without mutating the real org — the pipeline
-    # runs end-to-end, but its state (history/, departments/, state/,
-    # MISSION.md, pods/) is written to a throwaway temp dir instead. The
-    # pipeline's paths are relative to the CWD, so chdir'ing to a temp dir
-    # redirects every write.
-    dry_run_dir = None
+    # D7: --dry-run previews a run against the REAL project (no throwaway temp
+    # dir) — the pipeline runs end-to-end and its state (history/, departments/,
+    # state/, MISSION.md, pods/) is written to the real project, so the operator
+    # can inspect the actual artifacts a run would produce.
     if args.dry_run:
-        import tempfile
-        dry_run_dir = tempfile.mkdtemp(prefix="org_dry_run_")
-        os.chdir(dry_run_dir)
-        print(f"[dry-run] previewing in a throwaway dir: {dry_run_dir} "
-              f"(the real org is left untouched)")
+        print("[dry-run] previewing a run against the real project (no "
+              "throwaway dir) — the pipeline's state is written to the real "
+              "project")
 
-    # S15/S16: decide the run mode (fresh vs revisit) + the resume point. The
-    # default mode is revisit (S15: run_session.py defaults to --revisit when
+    # Decide the run mode (fresh vs revisit) + the resume point. The
+    # default mode is revisit (run_session.py defaults to --revisit when
     # no mode flag is given).
     mission_path = config.get("mission_path", "MISSION.md")
     checkpoint_path = config.get("checkpoint_path", "state/checkpoint.json")
-    run_mode, resume_point, resume_from_phase = _decide_run_mode(
-        args, mission_path, checkpoint_path)
+    run_mode, resume_point, resume_from_phase, work_items_state = \
+        _decide_run_mode(args, mission_path, checkpoint_path)
     print(f"[run-mode] mode={run_mode}, resume from: {resume_point}, "
-          f"resume_from_phase={resume_from_phase}")
+          f"resume_from_phase={_phase_label(resume_from_phase)}")
+    if work_items_state:
+        _completed = work_items_state.get("completed_work_items", {})
+        _n_completed = sum(len(v) for v in _completed.values())
+        print(f"[run-mode] resuming with {_n_completed} completed work "
+              f"item(s) — they will be skipped (exact next-role resumption)")
 
-    # S16: a fresh run clears the generated state first (visible, never
+    # a fresh run clears the generated state first (visible, never
     # silent) — the same wipe logic as `reset_org --yes`, so a run with no
     # MISSION.md starts from a clean slate.
     if run_mode == "fresh":
@@ -230,17 +269,29 @@ def main() -> None:
         user_permission_fn=user_permission_fn,
         approver_fn=approver_fn,
         # D6: the Phase 4/5 iteration cap is config-driven (MAX_ITERATIONS in
-        # .env, default 2) — not hardcoded.
+        # env, default 2) — not hardcoded.
         max_iterations=config.get("max_iterations", 2),
         revisit=(run_mode == "revisit"),
-        # S15: the resume-from phase (a revisit from a checkpoint at phase 3
-        # or 4 skips Phases 1-3 and resumes from Phase 4).
+        # the resume-from phase (a revisit from a checkpoint at phase 3
+        # or later skips Phases 1-3 and resumes from Phase 4).
         resume_from_phase=resume_from_phase,
+        # the work-item recovery state (completed departments / teams / ICs +
+        # the in-progress one) — seeded into the work-item tracker so
+        # completed work items are skipped on resume.
+        work_items_state=work_items_state,
     )
 
     print("=== Session complete ===")
     print(f"status:     {result.status}")
-    print(f"phases:     {result.phases}")
+    # The phases dict is {1..8: count} (the 8-phase process) — show it with the
+    # phase names.
+    if result.phases:
+        phase_str = ", ".join(
+            f"{_phase_label(p)}: {result.phases.get(p, 0)}"
+            for p in sorted(result.phases))
+    else:
+        phase_str = "(none)"
+    print(f"phases:     {phase_str}")
     print(f"cycles:     {result.cycles}")
     print(f"verdict:    {result.verdict}")
     print(f"evaluation: {result.evaluation}")

@@ -5,7 +5,8 @@ At startup no other role exists and no other personality is active. The Leader
 is the only agent that interacts with the user during intake and mission
 codification.
 
-Unique powers (Organization_Outline.md §2.2):
+Unique powers (originally specified in `Organization_Outline.md` §2.2, removed
+in commit 9cc0ac8 — the code is now the authority):
 1. The only editor of `MISSION.md` — and must seek user permission before
    every edit.
 2. The only role that can hire/fire department heads (HR-approved).
@@ -32,9 +33,9 @@ LEADER_MANDATE = (
     "You are the only active personality at startup and the only agent that "
     "interacts with the user during intake and mission codification. "
     "Your duties: (1) understand the task by asking clarifying questions until "
-    "you are confident — your FIRST question to the user must be "
-    "'What is the organization's goal?' (establish the goal before any other "
-    "clarifying question: scope, size, ownership, success criteria); "
+    "you are confident — if the goal IS already stated (in the initial prompt "
+    "or the current mission), do NOT re-ask the goal — clarify scope, size, "
+    "ownership, and success criteria from it; "
     "(2) codify and guard the global mission (you are the "
     "only editor of MISSION.md and must seek the user's permission before every "
     "edit); (3) decompose and delegate top-down (leader -> department heads -> "
@@ -45,7 +46,7 @@ LEADER_MANDATE = (
     "escalate. You CANNOT read any code — you see work only as it is brought to "
     "you (structured reports, summaries, decision artifacts). You CANNOT "
     "micromanage teams (no reaching into another sub-agent's direct reports). "
-    "You may communicate with any sub-agent (you are the apex)."
+    "You may communicate with any department head (you are the apex)."
 )
 
 LEADER_OUTPUT_SCHEMA: Dict[str, Any] = {
@@ -75,6 +76,33 @@ LEADER_OUTPUT_SCHEMA: Dict[str, Any] = {
                 "resource_envelope": {},
             },
         },
+        # Phase 2: the department LIST (the departments + priority order).
+        # This is the Phase-2 department LIST (which departments the mission
+        # needs, in priority order) — it is NOT the Phase-3 `department_caps`
+        # (a {department: integer cap} mapping). The leader proposes which
+        # departments the mission needs; Phase 3 (Org bootstrap) creates them.
+        # Optional at the top level (so it does not leak into the other phases)
+        # but, when present, the `departments` array is REQUIRED — the exact
+        # shape `runtime/org.py::bootstrap` reads, so the forced submit_output
+        # tool constrains the model to emit it.
+        "mission_departments": {
+            "type": "object",
+            "properties": {
+                "departments": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "priority": {"type": "integer"},
+                            "rationale": {"type": "string"},
+                        },
+                        "required": ["name"],
+                    },
+                },
+            },
+            "required": ["departments"],
+        },
         # Phase 3: the org bootstrap head proposal. Optional at the top level
         # (so it does not leak into the other phases) but, when present, the
         # `department_heads` array is REQUIRED — this is the exact shape
@@ -100,11 +128,13 @@ LEADER_OUTPUT_SCHEMA: Dict[str, Any] = {
             },
             "required": ["department_heads"],
         },
-        # Phase 4: the top-down dispatch decomposition. Optional at the top
-        # level (so it does not leak into the other phases) but, when present,
-        # the `department_objectives` array is REQUIRED — the exact shape
-        # `runtime/dispatch.py::dispatch` reads, so the forced submit_output
+        # Phase 4 (Plan): the leader's mission decomposition. Optional at the
+        # top level (so it does not leak into the other phases) but, when
+        # present, the `department_objectives` array is REQUIRED — the exact
+        # shape `runtime/plan.py::run_plan` reads (via
+        # `dispatch_common._decomposition_list`), so the forced submit_output
         # tool constrains the model to emit it (not a free-form string).
+        # (`runtime/dispatch.py` is a test-only re-export shim — see Epic 3.2.)
         "decomposition": {
             "type": "object",
             "properties": {
@@ -122,8 +152,8 @@ LEADER_OUTPUT_SCHEMA: Dict[str, Any] = {
             },
             "required": ["department_objectives"],
         },
-        "verdict": {"type": "string"},         # Phase 5/6: complete / continue / escalate
-        # Story 5 (A1): a leader-replacement proposal. A single head setting
+        "verdict": {"type": "string"},         # Phase 7/8: complete / continue / escalate
+        # a leader-replacement proposal. A single head setting
         # `propose=True` (with reasoning) triggers the per-head unanimous vote
         # (§2.2.1). Optional at the top level (so it does not leak into the
         # other phases).
@@ -134,7 +164,7 @@ LEADER_OUTPUT_SCHEMA: Dict[str, Any] = {
                 "reasoning": {"type": "string"},
             },
         },
-        # Story 6 (R7): resourcing decisions (firing). The leader can request
+        # resourcing decisions (firing). The leader can request
         # firing roles; each `fire` entry is [role_id, reason]. Optional at the
         # top level (so it does not leak into the other phases).
         "resourcing": {
@@ -149,7 +179,7 @@ LEADER_OUTPUT_SCHEMA: Dict[str, Any] = {
                 },
             },
         },
-        # Story 22: efficiency actions. The Leader is invoked with the
+        # efficiency actions. The Leader is invoked with the
         # efficiency panel (per-role / per-department invoke time) in Phase 4
         # and can act on an inefficient role or department. Optional at the top
         # level (so it does not leak into the other phases). `action` is one of

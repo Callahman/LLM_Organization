@@ -1,4 +1,4 @@
-"""Invoke timing (Story 22) — per-role and per-department wall-clock time.
+"""Invoke timing — per-role and per-department wall-clock time.
 
 Two pieces:
 
@@ -24,6 +24,8 @@ import json
 import os
 import threading
 import time
+
+from runtime import paths
 from typing import Any, Dict, Optional
 
 
@@ -37,6 +39,9 @@ class TimingTracker:
     """
 
     def __init__(self, history_dir: str = "history"):
+        # Anchor at construction (call time, not import time) so the fixture's
+        # PROJECT_ROOT repoint applies (runtime/paths.py).
+        history_dir = paths.anchored(history_dir)
         self.history_dir = history_dir
         self._efficiency_path = os.path.join(history_dir, "efficiency.jsonl")
         self._lock = threading.Lock()

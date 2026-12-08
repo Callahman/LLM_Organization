@@ -10,7 +10,7 @@ carry-over control path wired into the Phase 4 dispatch.
 
 After the pod runs, the decision is carried **all three ways**:
 (1) written to `pods/artifacts/` (+ the HistoryStore decision journal),
-(2) carried up to the leader's Phase 5 synthesis prompt, and
+(2) carried up to the leader's Phase 7 evaluate prompt, and
 (3) seeded into the members' memory as a cross-team `pod:<id>` entry.
 """
 
@@ -21,8 +21,9 @@ from roles.base import Role
 from roles.leader import make_leader
 from runtime.llm import StubBackend
 from runtime.org import OrgState
-from runtime.dispatch import dispatch
+from runtime.dispatch_common import dispatch
 from runtime.session import Session
+from runtime.pods import _safe_pod_filename
 
 
 def _role(rid, architype, department="", team="", reports_to=None):
@@ -77,24 +78,71 @@ def _scripts(conflicting=False, cross_team=False, task_type=None,
         ic1_work["recommendation"] = "approve the schema"
         ic2_work["recommendation"] = "concern: the schema breaks the loader"
     backend = StubBackend()
+    # The clarification pods (leader+head, head+manager, manager+ic) run
+    # BEFORE each main call, so each role's script prepends its pod
+    # participation (the starter does agenda + close; the member does 2
+    # speaks) before its main-call entry.
     backend.set_script("leader", [
         {"decomposition": {"department_objectives": [
             {"head_id": "head_analytics", "objective": "build the pipeline"}]}},
+        # leader+head pod (leader is the starter): agenda + close.
+        {"summary": "agenda set", "agenda": "clarify the department's mission"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
     ])
     backend.set_script("head_analytics", [
+        # leader+head pod (head is a member): 2 speaks.
+        {"summary": "pod speak 1"},
+        {"summary": "pod speak 2"},
+        # The head's policy (its main call, Phase 4).
+        {"policy": "ALWAYS use schema v2.", "policy_summary": "schema v2"},
+        # The head's decomposition (Phase 4).
         {"decomposition": {"team_objectives": team_objectives}},
+        # head+manager pod (head is the starter): agenda + close.
+        {"summary": "agenda set", "agenda": "clarify the team's mission"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
     ])
     backend.set_script("mgr1", [
+        # head+manager pod (manager is a member): 2 speaks.
+        {"summary": "pod speak 1"},
+        {"summary": "pod speak 2"},
+        # The manager's decomposition (its main call, Phase 5).
         {"decomposition": {"ic_tasks": [
             {"ic_id": "ic1", "task": "write the extractor"},
             {"ic_id": "ic2", "task": "write the loader"},
         ]}},
+        # manager+ic pod (ic1) (manager is the starter): agenda + close.
+        {"summary": "agenda set", "agenda": "clarify ic1's task"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
+        # manager+ic pod (ic2) (manager is the starter): agenda + close.
+        {"summary": "agenda set", "agenda": "clarify ic2's task"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
+        # The trigger pod (manager is the starter): agenda + close.
         {"summary": "agenda set", "agenda": "resolve the team's open question"},
         {"summary": "close", "decision": "approve schema v2",
          "rationale": "backwards compatible", "open_items": []},
     ])
-    backend.set_script("ic1", [ic1_work, {"summary": "I support schema v2"}])
-    backend.set_script("ic2", [ic2_work, {"summary": "I have migration concerns"}])
+    backend.set_script("ic1", [
+        # manager+ic pod (ic1 is a member): 2 speaks.
+        {"summary": "pod speak 1"},
+        {"summary": "pod speak 2"},
+        # The IC's work (its main call, Phase 6).
+        ic1_work,
+        # The trigger pod (ic1 is a member): speak.
+        {"summary": "I support schema v2"},
+    ])
+    backend.set_script("ic2", [
+        # manager+ic pod (ic2 is a member): 2 speaks.
+        {"summary": "pod speak 1"},
+        {"summary": "pod speak 2"},
+        # The IC's work (its main call, Phase 6).
+        ic2_work,
+        # The trigger pod (ic2 is a member): speak.
+        {"summary": "I have migration concerns"},
+    ])
     return backend
 
 
@@ -115,9 +163,11 @@ def test_trigger_a_disagreement_forms_pod(tmp_path):
     assert {m.id for m in pod.members} == {"mgr1", "ic1", "ic2"}
     assert pod.rounds >= 1
     assert pod.decision == "approve schema v2"
-    # The decision artifact is written to pods/artifacts/.
-    assert os.path.exists(os.path.join(artifacts_dir, pod.id + ".json"))
-    assert os.path.exists(os.path.join(artifacts_dir, pod.id + ".md"))
+    # The decision artifact is written to pods/artifacts/ (the file name is the
+    # sanitized pod id — a pod id can contain path-unsafe characters).
+    safe = _safe_pod_filename(pod.id)
+    assert os.path.exists(os.path.join(artifacts_dir, safe + ".json"))
+    assert os.path.exists(os.path.join(artifacts_dir, safe + ".md"))
 
 
 def test_trigger_b_cross_team_forms_pod(tmp_path):
@@ -174,12 +224,12 @@ def test_no_trigger_no_pod(tmp_path):
     assert pods == []
 
 
-def test_pod_carry_over_three_ways(tmp_path):
-    # A full session (Phases 1-3 once, 4-5 iterate): trigger A forms a pod in
-    # Phase 4, and the decision is carried all three ways.
+def test_pod_carry_over_three_ways(tmp_path, isolated_session_config):
+    # A full session (Phases 1-3 once, 4-8 iterate): trigger A forms a pod in
+    # Phase 6 (execute), and the decision is carried all three ways.
     backend = _scripts(conflicting=True)
-    # The leader's script: Phase 1, 2, 3, then Phase 4, 5, 6 (one iteration;
-    # Phase 6 says 'complete' -> the loop stops).
+    # The leader's script: Phase 1, 2, 3, 4, then Phase 7, 8 (one iteration;
+    # Phase 8 says 'complete' -> the loop stops).
     backend.set_script("leader", [
         {"confidence": 0.9, "questions": []},
         {"mission_draft": {"purpose": "a data pipeline",
@@ -188,8 +238,12 @@ def test_pod_carry_over_three_ways(tmp_path):
             {"id": "head_analytics", "department": "analytics"}]}},
         {"decomposition": {"department_objectives": [
             {"head_id": "head_analytics", "objective": "build the pipeline"}]}},
-        {"verdict": "complete"},  # Phase 5
-        {"verdict": "complete"},  # Phase 6 -> stop
+        # leader+head pod (leader is the starter): agenda + close.
+        {"summary": "agenda set", "agenda": "clarify the department's mission"},
+        {"summary": "close", "decision": "clarified", "rationale": "ok",
+         "open_items": []},
+        {"verdict": "complete"},  # Phase 7
+        {"verdict": "complete"},  # Phase 8 -> stop
     ])
     user_answer_fn = lambda qs: "a weekly report"
     user_permission_fn = lambda draft: {"decision": "approve", "feedback": ""}
@@ -198,7 +252,7 @@ def test_pod_carry_over_three_ways(tmp_path):
     artifacts_dir = os.path.join(str(tmp_path), "pods", "artifacts")
     session = Session(
         backend, make_leader(),
-        config={"pod_artifacts_dir": artifacts_dir},
+        config=isolated_session_config(pod_artifacts_dir=artifacts_dir),
         history_dir=str(tmp_path),
     )
     result = session.run(
@@ -211,16 +265,18 @@ def test_pod_carry_over_three_ways(tmp_path):
     assert len(result.pods) == 1
     pod = result.pods[0]
     assert pod.decision == "approve schema v2"
-    # (1) The decision artifact is in pods/artifacts/.
-    assert os.path.exists(os.path.join(artifacts_dir, pod.id + ".json"))
-    assert os.path.exists(os.path.join(artifacts_dir, pod.id + ".md"))
-    # (2) The decision is in the leader's Phase 5 synthesis prompt.
-    phase5 = [ctx for rid, ctx in backend.calls
-              if rid == "leader" and "PHASE 5" in _objective(ctx)][-1]
-    assert "POD DECISIONS" in phase5
-    assert "approve schema v2" in phase5
+    # (1) The decision artifact is in pods/artifacts/ (the file name is the
+    # sanitized pod id).
+    safe = _safe_pod_filename(pod.id)
+    assert os.path.exists(os.path.join(artifacts_dir, safe + ".json"))
+    assert os.path.exists(os.path.join(artifacts_dir, safe + ".md"))
+    # (2) The decision is in the leader's Phase 7 evaluate prompt.
+    phase7 = [ctx for rid, ctx in backend.calls
+              if rid == "leader" and "PHASE 7" in _objective(ctx)][-1]
+    assert "POD DECISIONS" in phase7
+    assert "approve schema v2" in phase7
     # (3) The decision is seeded into the members' memory with a `pod:<id>`
-    #     source (the cross-team carry-over).
+    # source (the cross-team carry-over).
     memories = session.backend.role_memories
     for rid in ("mgr1", "ic1", "ic2"):
         assert any(

@@ -100,39 +100,35 @@ function drawLegend(ctx, series, w) {
   }
 }
 
+/* Shared canvas draw helpers (Story 3.1e): the axis frame + y-tick labels that
+ * drawTimeSeries and drawBars both need. Extracted so the two charts stay in
+ * sync and the duplicated boilerplate lives in one place. */
+function drawAxisFrame(ctx, padL, padT, iw, ih) {
+  ctx.strokeStyle = '#2a3247';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT);
+  ctx.lineTo(padL, padT + ih);
+  ctx.lineTo(padL + iw, padT + ih);
+  ctx.stroke();
+}
+function drawYTicks(ctx, maxV, Y, padL, fmt) {
+  ctx.fillStyle = '#5c677d';
+  ctx.font = '10px sans-serif';
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 3; i++) {
+    const v = maxV * i / 3;
+    ctx.fillText(fmt(v), padL - 4, Y(v) + 3);
+  }
+}
+
 /* Draw cumulative time series — stacked areas or overlaid lines.
  * series: [{label, color, points: [{t, v}]}] with v cumulative. */
-function drawTimeSeries(canvas, series, stacked, emptyMsg, hoverRecords) {
+function drawTimeSeries(canvas, series, stacked, emptyMsg) {
   stacked = stacked !== false;
   const bounds = timeBounds(series);
-  // A4: a custom empty message (e.g. "no edit attempts yet" for the
-  // code-edits chart — a missing file is not "all refused").
+  // A4: a custom empty message (e.g. "no code volume yet").
   if (!bounds) return drawEmpty(canvas, emptyMsg);
-  // A4: hover tooltip with the per-edit detail (path + refusal reason) for
-  // the code-edits chart (hoverRecords = the raw edit records).
-  if (hoverRecords && hoverRecords.length) {
-    canvas.onmousemove = (ev) => {
-      const last = hoverRecords[hoverRecords.length - 1];
-      let tip = $('edit-tooltip');
-      if (!tip) {
-        tip = document.createElement('div');
-        tip.id = 'edit-tooltip';
-        tip.className = 'bar-tooltip';
-        document.body.appendChild(tip);
-      }
-      const detail = last.ok
-        ? last.path + ' — applied'
-        : last.path + ' — refused: ' + (last.error || 'no reason');
-      tip.textContent = detail;
-      tip.style.display = 'block';
-      tip.style.left = (ev.clientX + 12) + 'px';
-      tip.style.top = (ev.clientY + 12) + 'px';
-    };
-    canvas.onmouseleave = () => {
-      const tip = $('edit-tooltip');
-      if (tip) tip.style.display = 'none';
-    };
-  }
   const { ctx, w, h } = prepCanvas(canvas);
   const padL = 34, padB = 20, padT = 14, padR = 8;
   const iw = w - padL - padR, ih = h - padT - padB;
@@ -143,6 +139,43 @@ function drawTimeSeries(canvas, series, stacked, emptyMsg, hoverRecords) {
   for (const s of series) for (const p of s.points) times.add(p.t);
   const ts = Array.from(times).sort((a, b) => a - b);
   const vals = series.map((s) => ts.map((t) => valueAt(s.points, t)));
+
+  // item 7: generic hover tooltip — on mousemove, find the nearest time point
+  // and list each series' value at that point with its legend label + color
+  // (so the operator can see which shaded band is which, and the value at any
+  // x). Reuses the tooltip DOM pattern.
+  canvas.onmousemove = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    const mx = ev.clientX - r.left;
+    let best = ts[0], bestDx = Infinity;
+    for (const t of ts) {
+      const dx = Math.abs(X(t) - mx);
+      if (dx < bestDx) { bestDx = dx; best = t; }
+    }
+    const rows = series.map((s) => ({
+      label: s.label, color: s.color, v: valueAt(s.points, best),
+    }));
+    let tip = $('ts-tooltip');
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.id = 'ts-tooltip';
+      tip.className = 'ts-tooltip';
+      document.body.appendChild(tip);
+    }
+    tip.innerHTML = rows.map((row) =>
+      '<div class="ts-tip-row">' +
+      '<span class="ts-tip-swatch" style="background:' + row.color +
+      '"></span>' +
+      '<span class="ts-tip-label">' + row.label + '</span>' +
+      '<span class="ts-tip-val">' + row.v + '</span></div>').join('');
+    tip.style.display = 'block';
+    tip.style.left = (ev.clientX + 12) + 'px';
+    tip.style.top = (ev.clientY + 12) + 'px';
+  };
+  canvas.onmouseleave = () => {
+    const tip = $('ts-tooltip');
+    if (tip) tip.style.display = 'none';
+  };
 
   let maxV = 1;
   ts.forEach((t, i) => {
@@ -157,20 +190,8 @@ function drawTimeSeries(canvas, series, stacked, emptyMsg, hoverRecords) {
   const Y = (v) => padT + ih - (v / maxV) * ih;
 
   // axes + ticks
-  ctx.strokeStyle = '#2a3247';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(padL, padT);
-  ctx.lineTo(padL, padT + ih);
-  ctx.lineTo(padL + iw, padT + ih);
-  ctx.stroke();
-  ctx.fillStyle = '#5c677d';
-  ctx.font = '10px sans-serif';
-  ctx.textAlign = 'right';
-  for (let i = 0; i <= 3; i++) {
-    const v = maxV * i / 3;
-    ctx.fillText(String(Math.round(v)), padL - 4, Y(v) + 3);
-  }
+  drawAxisFrame(ctx, padL, padT, iw, ih);
+  drawYTicks(ctx, maxV, Y, padL, (v) => String(Math.round(v)));
   ctx.textAlign = 'center';
   for (let i = 0; i <= 3; i++) {
     const t = t0 + (t1 - t0) * i / 3;
@@ -241,20 +262,8 @@ function drawBars(canvas, groups) {
   const totals = groups.map((g) => g.segments.reduce((a, s) => a + s.v, 0));
   const maxV = Math.max(1, ...totals);
   const Y = (v) => padT + ih - (v / maxV) * ih;
-  ctx.strokeStyle = '#2a3247';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(padL, padT);
-  ctx.lineTo(padL, padT + ih);
-  ctx.lineTo(padL + iw, padT + ih);
-  ctx.stroke();
-  ctx.fillStyle = '#5c677d';
-  ctx.font = '10px sans-serif';
-  ctx.textAlign = 'right';
-  for (let i = 0; i <= 3; i++) {
-    const v = maxV * i / 3;
-    ctx.fillText(fmtDur(v), padL - 4, Y(v) + 3);
-  }
+  drawAxisFrame(ctx, padL, padT, iw, ih);
+  drawYTicks(ctx, maxV, Y, padL, fmtDur);
   const bw = Math.min(40, (iw / groups.length) * 0.6);
   // Record the segment rectangles for hover hit-testing (the tooltip).
   const hits = [];
@@ -353,15 +362,78 @@ function buildCumulativeSeries(records, keyFn, tsFn) {
   }));
 }
 
-// A2: distinct color per phase 1–6 (not all beige) so each phase in the
+// item 4: the net headcount over time per department (accumulating the
+// hire/fire deltas: hire +1, fire -1, clamped at 0 — matching the dashboard's
+// agents_by_dept). The final value per department = the current active
+// headcount (the metric the headcount chips show).
+function buildNetHeadcountSeries(events) {
+  const map = {};
+  for (const e of events) {
+    const k = e.department || 'leadership';
+    (map[k] = map[k] || []).push({ t: e.ts, d: e.delta || 0 });
+  }
+  return Object.keys(map).sort().map((k, i) => {
+    let v = 0;
+    const points = map[k].map((p) => {
+      v = Math.max(0, v + p.d);
+      return { t: p.t, v };
+    });
+    return { label: k, color: PALETTE[i % PALETTE.length], points };
+  });
+}
+
+// The headcount series (from `headcount.jsonl` — the actual source, not the
+// agents events). Accumulates the per-department net headcount from each
+// entry's `{ts, event, department}` (`event === "fire" ? -1 : 1`, clamped at
+// 0). Same shape as `buildNetHeadcountSeries`, but driven by the headcount
+// log's `event` field (not the agents events' `delta`).
+function buildHeadcountSeries(entries) {
+  const map = {};
+  for (const e of entries) {
+    const k = e.department || 'leadership';
+    const d = e.event === 'fire' ? -1 : 1;
+    (map[k] = map[k] || []).push({ t: e.ts, d });
+  }
+  return Object.keys(map).sort().map((k, i) => {
+    let v = 0;
+    const points = map[k].map((p) => {
+      v = Math.max(0, v + p.d);
+      return { t: p.t, v };
+    });
+    return { label: k, color: PALETTE[i % PALETTE.length], points };
+  });
+}
+
+// item 10: the code volume over time — total lines of code by file type,
+// cumulative (accumulating the applied writes' physical line counts,
+// segmented by file type).
+function buildCodeVolumeSeries(records) {
+  const map = {};
+  for (const r of records) {
+    const k = r.file_type || '.unknown';
+    (map[k] = map[k] || []).push({ t: r.ts, d: r.lines || 0 });
+  }
+  return Object.keys(map).sort().map((k, i) => {
+    let v = 0;
+    const points = map[k].map((p) => {
+      v += p.d;
+      return { t: p.t, v };
+    });
+    return { label: k, color: PALETTE[i % PALETTE.length], points };
+  });
+}
+
+// A2: distinct color per phase 1–8 (not all beige) so each phase in the
 // cycle-duration bars is recognizable at a glance.
 const PHASE_COLORS = {
   1: '#4cc9f0',  // intake — cyan
   2: '#f72585',  // mission — magenta
   3: '#ffd166',  // bootstrap — amber
-  4: '#80ed99',  // dispatch — green
-  5: '#b388ff',  // synthesis — purple
-  6: '#ff9e64',  // evaluation — orange
+  4: '#80ed99',  // plan — green
+  5: '#b388ff',  // staff — purple
+  6: '#ff9e64',  // execute — orange
+  7: '#06d6a0',  // evaluate — teal
+  8: '#ef476f',  // decide — red
 };
 
 function buildCycleGroups(cycles) {
@@ -421,7 +493,12 @@ function renderMonitor() {
   pane.innerHTML = '';
   const head = document.createElement('div');
   head.className = 'pod-head';
-  head.textContent = 'pod ' + p.id;
+  // B ("moving vs stuck"): "pod {id} — updated Xs ago" (a long-stale active
+  // pod is visibly stuck). The age is computed from the pod's `updated_age`
+  // field (seconds since the transcript last changed).
+  const podAge = Math.round(p.updated_age || 0);
+  head.textContent = 'pod ' + p.id + ' — updated ' + podAge + 's ago'
+    + (podAge > 60 ? ' (stale)' : '');
   pane.appendChild(head);
   for (const e of p.entries) {
     const div = document.createElement('div');
@@ -529,6 +606,84 @@ function renderModelStream() {
 
 // ---------- render -------------------------------------------------------------
 
+/* Sub-renderer + memoization per panel.
+
+   Every panel is a sub-renderer (a function that draws ONE panel from the
+   snapshot data). `renderPanel` memoizes each panel per data change: a panel
+   re-renders only when its input data changes (the "data key" is a stable
+   serialization of the panel's input). A panel whose data key is unchanged
+   since the last render is SKIPPED — so the 1-second SSE tick does not trigger
+   a redundant re-render of every panel (only the panels whose data actually
+   changed are redrawn). This is the "sub-renderer per panel, memoized per
+   data change" structure (the panels are data-bound: each renders from the
+   snapshot data, never from hard-coded values). */
+const _panelKeys = {};
+function renderPanel(name, data, renderFn) {
+  const key = JSON.stringify(data);
+  if (_panelKeys[name] === key) return;  // unchanged since last render: skip
+  _panelKeys[name] = key;
+  renderFn();
+}
+
+/* Chart sub-renderers — each draws ONE chart from the snapshot data (the chart
+ * drawing was previously inlined in render(); it is now a sub-renderer per
+ * panel so each chart is independently memoized). */
+function renderAgentsChart() {
+  // item 4: the current active headcount per department as the primary series
+  // (the net headcount over time — the final value per department = the
+  // current headcount the headcount chips show). This answers "how large is
+  // the org, and which departments make up a majority of the headcount".
+  // Built from `headcount.jsonl` (the actual source), not the agents events.
+  drawTimeSeries(
+    $('chart-agents'),
+    buildHeadcountSeries(state.headcount || []),
+    true, 'no hires yet');
+}
+
+function renderLevelsChart() {
+  // Role hierarchy levels: the cumulative hire/fire series (by level).
+  drawTimeSeries(
+    $('chart-levels'),
+    buildCumulativeSeries(
+      state.agents.level_events, (e) => e.level, (e) => e.ts),
+    true, 'no hires yet');
+}
+
+function renderEditsChart() {
+  // item 10: code volume over time — total lines of code by file type,
+  // cumulative (replacing the edit-attempts chart).
+  drawTimeSeries(
+    $('chart-edits'),
+    buildCodeVolumeSeries(state.code_volume || []),
+    true, 'no code volume yet');
+}
+
+function renderToolsChart() {
+  // A3: keep the outcome segmentation AND add a department split (who is
+  // calling) — the tool-calls chart shows both series.
+  drawTimeSeries(
+    $('chart-tools'),
+    buildCumulativeSeries(
+      state.tool_calls, (e) => e.outcome || 'unknown', (e) => e.ts).concat(
+      buildCumulativeSeries(
+        state.tool_calls, (e) => e.department || 'unknown', (e) => e.ts)),
+    true);
+}
+
+function renderCyclesChart() {
+  drawBars($('chart-cycles'), buildCycleGroups(state.cycles));
+}
+
+function renderErrorsChart() {
+  // A6: error mix over time — the tool-call error_type breakdown.
+  drawTimeSeries(
+    $('chart-errors'),
+    buildCumulativeSeries(
+      state.tool_calls.filter((e) => e.error_type),
+      (e) => e.error_type, (e) => e.ts),
+    true, 'no errors yet');
+}
+
 // Role hierarchy levels (Leader/Head/Manager/IC): the current counts per
 // level (the snapshot's agents.by_level) as chips + the roster
 // (agents.roles) with a level badge per role (fired roles are marked).
@@ -561,9 +716,19 @@ function renderLevelChips() {
 function renderHeadcountChips() {
   const el = $('headcount-chips');
   if (!el || !state) return;
-  const byDept = state.agents.by_department || {};
+  // Compute the current total + per-department headcount from
+  // `headcount.jsonl` (the latest accumulation of the hire/fire deltas — the
+  // actual source), not the agents snapshot's `by_department`.
+  const byDept = {};
+  for (const e of (state.headcount || [])) {
+    const k = e.department || 'leadership';
+    const d = e.event === 'fire' ? -1 : 1;
+    byDept[k] = Math.max(0, (byDept[k] || 0) + d);
+  }
+  let total = 0;
+  for (const n of Object.values(byDept)) total += n;
   const depts = Object.keys(byDept).sort();
-  el.innerHTML = 'total ' + state.agents.total + ' · ' + depts.map(
+  el.innerHTML = 'total ' + total + ' · ' + depts.map(
     (d) => d + ' ' + byDept[d]).join(' · ');
 }
 
@@ -585,7 +750,7 @@ function renderHaltList() {
     '</li>').join('');
 }
 
-// Story 22: render the efficiency panel (per-role / per-department invoke
+// render the efficiency panel (per-role / per-department invoke
 // time). The snapshot's `efficiency` is a cumulative snapshot (the latest line
 // of history/efficiency.jsonl) with `per_role` and `per_department` maps
 // (role/department -> seconds). Rendered as two columns of sorted rows
@@ -624,17 +789,17 @@ function renderEfficiencyPanel() {
     '</div>';
 }
 
-// S22: render the per-iteration efficiency metrics (the Phase 3-6 loop
+// render the per-iteration efficiency metrics (the Phase 3-6 loop
 // metrics). The snapshot's `efficiency_metrics` is the latest per-iteration
 // snapshot (the last line of history/efficiency_metrics.jsonl) with T_total,
 // T_p, T_dept, T_role, H_peak, C, N_created, M_satisfaction, E,
 // EFFICIENCY_FLOOR.
-function renderS22EfficiencyPanel() {
-  const el = $('s22-efficiency-panel');
+function renderLoopMetricsPanel() {
+  const el = $('loop-metrics-panel');
   if (!el || !state) return;
   const m = state.efficiency_metrics;
   if (!m) {
-    el.textContent = 'no S22 loop metrics yet';
+    el.textContent = 'no loop metrics yet';
     el.classList.remove('busy');
     return;
   }
@@ -662,6 +827,101 @@ function renderS22EfficiencyPanel() {
   el.innerHTML = parts.join('');
 }
 
+// item 6: the org-flow panel — the 8-phase flow (stepper), the current phase
+// (highlighted), the current cycle, and the active roles in the current phase
+// (their task = the pod agenda / decomposition objective, matched by role).
+function renderOrgFlowPanel() {
+  const el = $('org-flow');
+  if (!el || !state) return;
+  const flow = state.org_flow;
+  if (!flow || !flow.current_phase) {
+    el.textContent = 'no phase activity yet';
+    el.classList.remove('busy');
+    return;
+  }
+  el.classList.add('busy');
+  const phases = flow.phases || [1, 2, 3, 4, 5, 6, 7, 8];
+  const current = flow.current_phase;
+  const cycle = flow.current_cycle || 0;
+  // The active pod's agenda (the roles + their task, matched by role) — the
+  // task source (your answer 6: the pod agenda / decomposition objective).
+  const pods = state.pods || [];
+  const activePod = pods
+    .filter((p) => p.status === 'active')
+    .sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+  const agenda = {};
+  if (activePod) {
+    for (const e of activePod.entries) {
+      if (e.kind === 'agenda' && e.role) agenda[e.role] = e.summary || '';
+    }
+  }
+  // The stepper: each phase as a step (done < current, current highlighted,
+  // upcoming > current).
+  const steps = phases.map((ph) => {
+    const cls = ph < current ? 'done' : (ph === current ? 'current' : 'todo');
+    return '<span class="org-step org-step-' + cls + '">' + ph + '</span>';
+  }).join('<span class="org-step-sep">→</span>');
+  // B ("moving vs stuck"): "phase N for Xs" (seconds since the current phase
+  // started) + "last invocation Xs ago" (a stale phase is visibly stuck). The
+  // phase-age line sits right under the stepper so the user sees at a glance
+  // whether the phase is moving or stuck.
+  const phaseElapsed = Math.round(flow.current_phase_elapsed || 0);
+  const invAge = Math.round(flow.last_invocation_age || 0);
+  const phaseAgeLine =
+    '<div class="org-phase-age">' +
+    '<span class="org-phase-elapsed">phase ' + current + ' for ' +
+    phaseElapsed + 's</span>' +
+    '<span class="org-inv-age' + (invAge > 60 ? ' stale' : '') +
+    '">last invocation ' + invAge + 's ago</span>' +
+    '</div>';
+  // D ("in-progress iteration values"): the partial phase durations for the
+  // current cycle (the phases that have started but not finished). The cycle
+  // is slow, so the partial durations are the most useful signal — show them
+  // as a compact line (e.g. "in-progress: p1 12s · p2 45s · p3 8s (running)").
+  const durations = flow.phase_durations || {};
+  const durParts = Object.keys(durations)
+    .map(Number).sort((a, b) => a - b)
+    .map((ph) => {
+      const s = Math.round(durations[ph]);
+      return 'p' + ph + ' ' + s + 's' + (ph === current ? ' (running)' : '');
+    });
+  const inProgressLine = durParts.length
+    ? '<div class="org-in-progress">in-progress: ' +
+      durParts.join(' · ') + '</div>'
+    : '';
+  // The active roles in the current phase (with their task from the agenda).
+  const roles = flow.active_roles || [];
+  const roleRows = roles.length
+    ? roles.map((r) =>
+        '<div class="org-role-row">' +
+        '<span class="org-role-id">' + r.role + '</span>' +
+        (r.department
+          ? '<span class="org-role-dept">' + r.department + '</span>' : '') +
+        '<span class="org-role-task">' +
+        (agenda[r.role] || '(task from the pod agenda)') + '</span>' +
+        '</div>').join('')
+    : '<div class="org-empty">no active roles in phase ' + current + ' yet</div>';
+  // The cycle-level summaries (one row per cycle, with the per-iteration
+  // wall-clock duration + the per-phase breakdown) — the org-flow panel's
+  // cycle history (one row per cycle, not one row per phase as cycles.jsonl
+  // does, which made the flow look like it had too many cycles).
+  const cycleRows = (flow.cycles || []).slice().reverse().map((c) =>
+    '<div class="org-cycle-row">' +
+    '<span class="org-cycle-id">cycle ' + c.cycle + '</span>' +
+    (c.duration != null
+      ? '<span class="org-cycle-dur">' + c.duration + 's</span>' : '') +
+    (c.headcount != null
+      ? '<span class="org-cycle-hc">' + c.headcount + ' roles</span>' : '') +
+    '</div>').join('');
+  el.innerHTML =
+    '<div class="org-stepper">' + steps + '</div>' +
+    phaseAgeLine +
+    inProgressLine +
+    '<div class="org-cycle">cycle ' + cycle + ' · phase ' + current + '</div>' +
+    (cycleRows ? '<div class="org-cycle-history">' + cycleRows + '</div>' : '') +
+    '<div class="org-roles">' + roleRows + '</div>';
+}
+
 // A6: staleness gauge — seconds since the last stream chunk (the model has
 // been silent for a while). Warns past a threshold (60s: the model is
 // probably stuck or the stream is broken).
@@ -682,71 +942,43 @@ function render() {
   if (!state) return;
   // A6: staleness gauge — seconds since the last stream chunk, warning past
   // a threshold (the model has been silent for a while).
-  renderStaleness();
-  // A5: current headcount per department (number chips) — the snapshot's
-  // agents.by_department is never rendered elsewhere, so it goes here.
-  renderHeadcountChips();
-  // A5: the agents chart shows the cumulative hire/fire series (by
-  // department) AND the activity-over-time series (model calls per dept from
-  // tool_calls) — so the current headcount, the activity, and the hires are
-  // all visible.
-  drawTimeSeries(
-    $('chart-agents'),
-    buildCumulativeSeries(state.agents.events, (e) => e.department, (e) => e.ts)
-      .concat(buildCumulativeSeries(
-        state.tool_calls, (e) => e.department || 'unknown', (e) => e.ts)),
-    true);
-  // Role hierarchy levels (Leader/Head/Manager/IC): the current counts per
-  // level (chips + roster) AND the cumulative hire/fire series (by level —
-  // "Unresolved" levels are re-resolved from the org chart, so the series
-  // keys are the real levels).
-  renderLevelChips();
-  drawTimeSeries(
-    $('chart-levels'),
-    buildCumulativeSeries(
-      state.agents.level_events, (e) => e.level, (e) => e.ts),
-    true, 'no hires yet');
-  // A4: segment the code-edits chart by department (like agents-over-time),
-// with applied/refused within each department (applied solid, refused
-// striped). The keyFn combines department + outcome so each department's
-// applied/refused are distinct series. The empty state reads "no edit
-// attempts yet" (a missing file is not "all refused"), and hovering shows the
-// latest edit's path + refusal reason.
-  drawTimeSeries(
-    $('chart-edits'),
-    buildCumulativeSeries(
-      state.code_edits,
-      (e) => (e.department || 'unknown') + ' ' + (e.ok ? 'applied' : 'refused'),
-      (e) => e.ts),
-    false, 'no edit attempts yet', state.code_edits);
-  // A3: keep the outcome segmentation AND add a department split (who is
-// calling) — the tool-calls chart shows both series (outcome first, then
-// department) so failures are legible (type + red fill) and the caller is
-// visible.
-  drawTimeSeries(
-    $('chart-tools'),
-    buildCumulativeSeries(
-      state.tool_calls, (e) => e.outcome || 'unknown', (e) => e.ts).concat(
-      buildCumulativeSeries(
-        state.tool_calls, (e) => e.department || 'unknown', (e) => e.ts)),
-    true);
-  drawBars($('chart-cycles'), buildCycleGroups(state.cycles));
-  // A6: error mix over time — the tool-call error_type breakdown (timeout,
-  // truncation, parse, transport, other) as a stacked series.
-  drawTimeSeries(
-    $('chart-errors'),
-    buildCumulativeSeries(
-      state.tool_calls.filter((e) => e.error_type),
-      (e) => e.error_type, (e) => e.ts),
-    true, 'no errors yet');
-  renderMonitor();
-  renderPodList();
-  renderHaltList();
-  // Story 22: the efficiency panel (per-role / per-department invoke time).
-  renderEfficiencyPanel();
-  // S22: the per-iteration efficiency metrics (the Phase 3-6 loop metrics).
-  renderS22EfficiencyPanel();
-  renderModelStream();
+  renderPanel('staleness', [state.last_stream_ts, state.ts], renderStaleness);
+  // A5: current headcount per department (number chips) — built from
+  // `headcount.jsonl` (the actual source).
+  renderPanel('headcount', state.headcount, renderHeadcountChips);
+  // item 4: the headcount chart (the net headcount over time per department)
+  // — built from `headcount.jsonl` (the actual source).
+  renderPanel('agents-chart', state.headcount, renderAgentsChart);
+  // Role hierarchy levels: the current counts per level (chips + roster).
+  renderPanel('level-chips',
+    [state.agents.by_level, state.agents.roles], renderLevelChips);
+  // Role hierarchy levels: the cumulative hire/fire series (by level).
+  renderPanel('levels-chart', state.agents.level_events, renderLevelsChart);
+  // item 6: the org-flow panel (the 8-phase flow + current phase + active
+  // roles, data-bound to state.org_flow + the active pod's agenda).
+  renderPanel('org-flow', [state.org_flow, state.pods], renderOrgFlowPanel);
+  // item 10: the code-volume chart (lines by file type, cumulative).
+  renderPanel('edits-chart', state.code_volume || [], renderEditsChart);
+  // The tool-calls chart (by outcome + by department).
+  renderPanel('tools-chart', state.tool_calls, renderToolsChart);
+  // The cycle-duration bars (phase durations per iteration).
+  renderPanel('cycles-chart', state.cycles, renderCyclesChart);
+  // The error-mix chart (tool-call error_type breakdown).
+  renderPanel('errors-chart', state.tool_calls, renderErrorsChart);
+  renderPanel('monitor', state.pods, renderMonitor);
+  // The historical pod list (last-N closed pods, expandable).
+  renderPanel('pod-list', state.pods, renderPodList);
+  // A6: the halt events (Safety / Morality) — the EventPanel (data-bound to
+  // state.halt_events).
+  renderPanel('halt-list', state.halt_events, renderHaltList);
+  // The efficiency panel (per-role / per-department invoke time) — the
+  // EfficiencyPanel (data-bound to state.efficiency).
+  renderPanel('efficiency-panel', state.efficiency, renderEfficiencyPanel);
+  // The per-iteration efficiency metrics (the Phase 3-6 loop metrics).
+  renderPanel('loop-metrics-panel', state.efficiency_metrics,
+    renderLoopMetricsPanel);
+  // The live "model stream" window (current + previous model call).
+  renderPanel('model-stream', state.stream, renderModelStream);
 }
 
 connect();

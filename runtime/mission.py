@@ -20,11 +20,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+from prompts import MISSION_DEPARTMENTS, MISSION_INSTRUCTION
 from roles.base import Role
 from runtime.intake import IntakeResult
 from runtime.llm import LLMBackend
 from runtime.guard import guarded_call
 from runtime.complexity import classify_complexity
+from runtime import paths
 
 
 @dataclass
@@ -34,10 +36,18 @@ class MissionResult:
     version: Optional[int]
     mission_path: Optional[str]
     edits: List[Dict[str, Any]] = field(default_factory=list)
+    # the Phase-2 department LIST (the departments + priority order, as a list
+    # of {name, priority, rationale} dicts, in priority order). This is the
+    # department LIST (which departments the mission needs) — it is NOT the
+    # Phase-3 `department_caps` (a {department: integer cap} mapping). Empty if
+    # the leader did not propose departments (bootstrap then falls back to the
+    # Phase-3 org_recommendation head proposal).
+    mission_departments: List[Dict[str, Any]] = field(default_factory=list)
 
 
 def _mission_context(intake_result: IntakeResult, feedback: str,
-                     current_mission: str = "") -> str:
+                     current_mission: str = "",
+                     informal_draft: str = "") -> str:
     parts = [
         "PHASE 2: codify the global mission (MISSION.md).",
         f"Intake confidence: {intake_result.confidence:.2f} "
@@ -48,17 +58,20 @@ def _mission_context(intake_result: IntakeResult, feedback: str,
             "CURRENT MISSION (revise it — the goal may have changed):\n"
             + current_mission
         )
+    if informal_draft:
+        parts.append(
+            "INFORMAL DRAFT (from Phase 1 intake — refine it into the formal "
+            "mission):\n" + informal_draft
+        )
     if intake_result.assumptions:
         parts.append("Assumptions to carry (mark in the mission):")
         parts.extend(f"  - {a}" for a in intake_result.assumptions)
     if feedback:
         parts.append(f"User feedback on the previous draft: {feedback}")
-    parts.append(
-        "Set `mission_draft` to a JSON OBJECT (not a string) with keys: "
-        "`purpose` (string), `success_criteria` (array), `scope` (array), "
-        "`non_goals` (array), `constraints` (array), `org_recommendation` "
-        "(object or string), `resource_envelope` (object or string)."
-    )
+    parts.append(MISSION_INSTRUCTION)
+    # also propose the departments the mission needs, in priority
+    # order (Phase 3 creates them).
+    parts.append(MISSION_DEPARTMENTS)
     return "\n".join(parts)
 
 
@@ -77,6 +90,46 @@ def _mission_draft(out: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(rec, str) and rec.strip():
         return {"purpose": rec}
     return {}
+
+
+def _mission_departments(out: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Safely extract the Phase-2 ``mission_departments`` (the department LIST)
+    from the Leader's output. Returns a list of ``{name, priority, rationale}``
+    dicts, in priority order. This is the department LIST (which departments
+    the mission needs) — it is NOT the Phase-3 ``department_caps`` (a
+    {department: integer cap} mapping). Tolerates the shapes the real LLM
+    free-forms: a dict with a ``departments`` list, or a bare list; each item a
+    dict (``name`` / ``department``) or a bare string. Reads the ``
+    mission_departments`` key (the Phase-2 key) with a fallback to the legacy
+    ``department_caps`` key (so a model that still emits the old key is not
+    lost). Returns ``[]`` if absent/empty — so a missing proposal degrades to
+    the Phase-3 ``org_recommendation`` fallback (never a crash)."""
+    out = out or {}
+    rec = out.get("mission_departments")
+    if rec is None:
+        rec = out.get("department_caps")  # legacy key fallback
+    if isinstance(rec, dict):
+        depts = rec.get("departments")
+    elif isinstance(rec, list):
+        depts = rec
+    else:
+        return []
+    if not (isinstance(depts, list) and depts):
+        return []
+    norm: List[Dict[str, Any]] = []
+    for i, d in enumerate(depts):
+        if isinstance(d, str) and d.strip():
+            norm.append({"name": d.strip(), "priority": i + 1, "rationale": ""})
+        elif isinstance(d, dict):
+            name = str(d.get("name", "") or d.get("department", "")).strip()
+            if not name:
+                continue
+            norm.append({
+                "name": name,
+                "priority": int(d.get("priority", i + 1)),
+                "rationale": str(d.get("rationale", "")),
+            })
+    return norm
 
 
 def _render_mission(draft: Dict[str, Any], version: int) -> str:
@@ -160,6 +213,7 @@ def run_mission(
     reask_budget: int = 3,
     start_version: Optional[int] = None,
     current_mission: str = "",
+    informal_draft: str = "",
 ) -> MissionResult:
     """Run the Phase 2 mission codification + permission flow.
 
@@ -169,20 +223,27 @@ def run_mission(
     mission (v1 -> v2 -> ...) and the draft is seeded from the current mission
     (`current_mission`) so the Leader revises it rather than starting fresh.
     """
+    # Anchor the path/dir defaults at call time (runtime/paths.py) so a caller
+    # that omits them writes into the repo, never into the process cwd.
+    mission_path = paths.anchored(mission_path)
+    history_dir = paths.anchored(history_dir)
     edits: List[Dict[str, Any]] = []
     attempts = 0
     approved = False
     version: Optional[int] = None
     feedback = ""
     base_version = start_version or 0
+    proposal: List[Dict[str, Any]] = [] 
 
     while attempts < reask_budget:
         attempts += 1
-        ctx = _mission_context(intake_result, feedback, current_mission)
+        ctx = _mission_context(intake_result, feedback, current_mission,
+                             informal_draft)
         out = backend.invoke(leader, ctx,
                              reasoning=classify_complexity(2, leader, {}), phase=2)
         draft = _mission_draft(out)
-        # Story 11 (B11): guard the user-approval callback (bounded retry,
+        proposal = _mission_departments(out) 
+        # guard the user-approval callback (bounded retry,
         # visible note, escalate on final failure — never a silent crash).
         decision = guarded_call(user_permission_fn, draft)
 
@@ -203,4 +264,5 @@ def run_mission(
         version=version,
         mission_path=mission_path if approved else None,
         edits=edits,
+        mission_departments=proposal if approved else [],
     )
