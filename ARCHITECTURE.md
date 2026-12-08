@@ -247,4 +247,4 @@ The single most useful table for an agent. Each row: the question, and the file
 ---
 
 **See also:** [`README.md`](README.md) (pitch, pipeline diagram, layout) ·
-[`SETUP.md`](SETUP.md) (installation, first run) · [`AUDIT_PLAN.md`](AUDIT_PLAN.md) (the repo audit).
+[`SETUP.md`](SETUP.md) (installation, first run) · [`AUDIT_REPORT.md`](AUDIT_REPORT.md) (the repo audit).

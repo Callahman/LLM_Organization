@@ -102,8 +102,7 @@ Together with `test_intake_context_uses_intake_rules` (`:169`), they make the
    of these strings changes what the model does. Treat it with the same care as a
    logic change — and note that the repo's two remaining stale
    HR/Safety/Morality references (`:109`, `:129`) were deliberately **not**
-   reworded during the Epic 1 documentation pass for exactly this reason. See
-   the owner question in `AUDIT_PLAN.md` → Story 1.1.
+   reworded during the Epic 1 documentation pass for exactly this reason.
 
 ---
 

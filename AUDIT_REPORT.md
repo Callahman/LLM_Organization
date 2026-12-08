@@ -1,6 +1,7 @@
 # AUDIT_REPORT — LLM Organization repo audit
 
-> **Final summary** of the repo audit recorded in [`AUDIT_PLAN.md`](AUDIT_PLAN.md).
+> **Final summary** of the repo audit. The detailed working plan (`AUDIT_PLAN.md`)
+> was removed on completion; this report is the permanent record.
 > The audit ran **2026-12-04 → 2026-12-08** under a strict **behavior-preserving**
 > risk contract: refactors, doc fixes, dead-code removal, and bug fixes that do
 > **not** alter pipeline semantics. The repo's core goal — a bounded, **auditable**
@@ -8,8 +9,7 @@
 >
 > **Superseded history:** the 2026-12-04 audit is archived byte-identical at
 > [`audit-archive/2026-12-04/`](audit-archive/2026-12-04/). Read it for history;
-> do not execute from it (several of its claims were stale — see the plan's
-> "Corrected stale claims").
+> do not execute from it (several of its claims were stale).
 
 ---
 

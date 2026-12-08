@@ -63,10 +63,10 @@ knob is absent. A grep for `consensus` / early-stop logic across `runtime/`
 returns no matches, so pods still burn their full round budget. The plan above
 remains the intended implementation.
 
-**Filed as the Epic 5.1 proposal** ([`AUDIT_PLAN.md`](AUDIT_PLAN.md) Story 5.1,
-"Pod consensus early-stop") — a design note only, **not built** (Epic 5 is
-proposals-only per the audit risk contract). Acceptance metric recorded there:
-LLM calls per pod before/after — the single biggest LLM-budget saver available.
+**Filed as the Epic 5.1 proposal** ("Pod consensus early-stop") — a design note
+only, **not built** (Epic 5 is proposals-only per the audit risk contract).
+Acceptance metric: LLM calls per pod before/after — the single biggest LLM-budget
+saver available.
 
 ---
 
@@ -204,11 +204,10 @@ the authority model differs from the plan:
   IC counts.
 
 **The unfulfilled portions (2b–2e) are filed as the Epic 5.2 proposal**
-([`AUDIT_PLAN.md`](AUDIT_PLAN.md) Story 5.2, "Headcount petition pod") — design
-notes only, **not built** (Epic 5 is proposals-only per the audit risk contract).
-The design note there covers `run_headcount_petition`, the 2c "heads can't do
-work" branch removal, 2d (no managers with no IC budget), and 2e (bound ICs by
-explicit count).
+("Headcount petition pod") — design notes only, **not built** (Epic 5 is
+proposals-only per the audit risk contract). The design notes above cover
+`run_headcount_petition`, the 2c "heads can't do work" branch removal, 2d (no
+managers with no IC budget), and 2e (bound ICs by explicit count).
 
 ---
 

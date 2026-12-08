@@ -196,7 +196,7 @@ requirements.txt      third-party deps (core is stdlib-only)
 .env.example          configuration template
 SETUP.md              setup & deployment steps
 ADDRESSING_ISSUES.md  open issues + implementation plans
-AUDIT_PLAN.md         the repo audit: epics, stories, tasks + progress
+AUDIT_REPORT.md       the repo audit: final summary, metrics, defect log
 ```
 
 Six directories carry a `README.md` — `org/`, `roles/`, `runtime/`, `prompts/`,

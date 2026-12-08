@@ -1,4 +1,4 @@
-# Static-analysis config recorded in AUDIT_PLAN.md Story 4.2 (Epic 4.2 follow-up).
+# Static-analysis config (Epic 4.2 follow-up from the repo audit).
 # The audit itself was behavior-preserving and intentionally did NOT add tooling;
 # this file is the recorded follow-up. Conservative on purpose: ruff runs the
 # pyflakes "F" family only (real bugs — unused imports/variables, undefined
