@@ -42,7 +42,6 @@ def test_meter_records_phases_and_headcount(tmp_path):
     meter.record_headcount(5, 20.0)
     meter.record_phase(5, 30.0, 35.0)
     meter.record_headcount(5, 5.0)
-    meter.record_role_time("ic1", "analytics", 12.0)
     meter.record_created(3)
     snap = meter.finish_iteration(1.0)
     # T_total = 10 + 20 + 5 = 35s.
@@ -55,8 +54,6 @@ def test_meter_records_phases_and_headcount(tmp_path):
     # C = 2*10 + 5*20 + 5*5 = 20 + 100 + 25 = 145 role-min.
     assert snap["C"] == pytest.approx(145.0)
     assert snap["N_created"] == 3
-    assert snap["T_role"]["ic1"] == pytest.approx(12.0)
-    assert snap["T_dept"]["analytics"] == pytest.approx(12.0)
     # First iteration: no prior refs -> a neutral baseline (denominator 1.0),
     # so E = M_satisfaction = 1.0.
     assert snap["E"] == pytest.approx(1.0)

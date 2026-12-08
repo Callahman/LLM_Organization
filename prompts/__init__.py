@@ -290,8 +290,7 @@ POLICY_CTX_INSTRUCTION = (
 
 # The one corrective-retry nudge (appended to the same task's context when
 # the first reply was malformed / missing). Used by
-# runtime/dispatch_common.py::_invoke_ic (Phase 6, the IC's work) and by
-# runtime/org.py::_invoke_contained (Phase 3/4, the headcount allotments).
+# runtime/dispatch_common.py::_invoke_ic (Phase 6, the IC's work).
 IC_RETRY_NUDGE = (
     "\n\n[RETRY] Your previous reply for this task was not a valid "
     "structured call (its JSON arguments were malformed or missing). "

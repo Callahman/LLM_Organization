@@ -12,7 +12,7 @@ These schemas give every worker role that produces structured JSON a real,
 forced shape -- the same fix that resolved the Phase-3 ``org_recommendation``
 regression, applied to the rest of the org. ``worker_output_schema(architype)``
 returns the schema for a given architype (so the role-creation sites in
-``runtime/org.py`` and ``runtime/dispatch.py`` can attach it).
+``runtime/org_ops.py`` and ``runtime/dispatch_roles.py`` can attach it).
 """
 
 from __future__ import annotations
@@ -38,9 +38,9 @@ def _schema(properties: Dict[str, Any], required: list) -> Dict[str, Any]:
 
 # Department head (Phase 4): decompose a department objective into team
 # objectives. The `team_objectives` array is REQUIRED -- the exact shape
-# `runtime/dispatch.py::dispatch` reads (`team_objectives[].manager_id` /
+# `runtime/dispatch_orchestrate.py::dispatch` reads (`team_objectives[].manager_id` /
 # `ic_id` / `objective`). The `policy` / `policy_summary` strings are the
-# Phase-4 department-policy fields `runtime/dispatch.py::
+# Phase-4 department-policy fields `runtime/dispatch_context.py::
 # generate_head_policies` reads (the head generates its department's
 # POLICY.md before creating managers/ICs; managers get the full policy, ICs
 # the policy_summary). Because `OpenAIBackend` offers the role's

@@ -15,7 +15,7 @@ Two levers (this module owns the measurement; the levers live elsewhere):
    script**, the script is created, the IC is **fired** if not needed for other
    work, and the recurring task is then done by **executing the script**
    (subprocess / tool call) instead of an IC each time (see
-   ``runtime/dispatch.py::run_automation``).
+   ``runtime/dispatch_roles.py::run_automation``).
 
 This module provides the **measurement + scoring**:
 
@@ -205,14 +205,6 @@ class EfficiencyMeter:
         with self._lock:
             self._headcount_samples.append((n, max(0.0, dt)))
             self._h_peak = max(self._h_peak, int(n))
-
-    def record_role_time(self, role_id: str, department: str, elapsed: float) -> None:
-        """Record one role's wall-clock time (``T_role`` + ``T_dept``)."""
-        with self._lock:
-            self._t_role[role_id] = self._t_role.get(role_id, 0.0) + max(0.0, elapsed)
-            if department:
-                self._t_dept[department] = \
-                    self._t_dept.get(department, 0.0) + max(0.0, elapsed)
 
     def record_created(self, n: int) -> None:
         """Record roles spun up this iteration (``N_created``)."""

@@ -1,7 +1,6 @@
-"""Unit tests for `runtime/dispatch.py` — a **test-only re-export shim**
-(see Epic 3.2 / defect D9): production code calls `runtime/dispatch_common.py`
-directly (`runtime/session.py:951,968,986`), so this module exists only so the
-tests have a stable import surface.
+"""Unit tests for `runtime/dispatch_common.py` — the dispatch facade that
+re-exports the orchestration entry points. Production code calls it directly
+(`runtime/session.py:951,968,986`).
 
 It covers the decomposition chain that spans **Phase 4 (Plan)** — the leader
 decomposes the mission into department objectives, department heads into team

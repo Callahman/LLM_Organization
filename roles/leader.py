@@ -134,7 +134,6 @@ LEADER_OUTPUT_SCHEMA: Dict[str, Any] = {
         # shape `runtime/plan.py::run_plan` reads (via
         # `dispatch_common._decomposition_list`), so the forced submit_output
         # tool constrains the model to emit it (not a free-form string).
-        # (`runtime/dispatch.py` is a test-only re-export shim — see Epic 3.2.)
         "decomposition": {
             "type": "object",
             "properties": {

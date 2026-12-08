@@ -112,7 +112,7 @@ of top-level code the org's active roles may self-modify through the gated loop.
 5. **CROSS_TEAM** — a sibling-team read is allowed but flagged (`:202`).
 
 Public surface: `resolve:44` (sandbox enforcement — raises if a path escapes
-`ROOT`), `can_edit:145`, `write_file:210`, `read_file:230`, `apply_code_edits:270`.
+`ROOT`), `write_file:210`, `read_file:230`, `apply_code_edits:270`.
 
 ---
 
@@ -214,11 +214,11 @@ The single most useful table for an agent. Each row: the question, and the file
 | Where is the pod tier spread checked? | `org/tiers.py` | `validate_pod:202`, `POD_MAX_SPREAD=1:42` |
 | Where is the headcount cap checked? | `runtime/org_ops.py` | `_check_ic_cap:47` + the department-cap check `:523`; `DIRECT_IC_CAP = 3` at `:37` |
 | Where are department caps set? | `runtime/mission.py` | `:41` (Phase-3 `department_caps`); default knob `runtime/config.py:103` |
-| Where is the self-edit gate? | `runtime/permissions.py` | `edit_reason:75` + `can_edit:145`; applied by `dispatch_edits.py::_apply_ic_self_edits:171` |
+| Where is the self-edit gate? | `runtime/permissions.py` | `edit_reason:75`; applied by `dispatch_edits.py::_apply_ic_self_edits:171` |
 | Where is the envelope validated? | `roles/base.py` | `validate_envelope:109`; applied in `runtime/llm_api.py:97` |
 | Where is a bad envelope handled? | `runtime/llm_api.py` | `:87-101` — a safe fallback envelope + an `error` marker, never a crash |
 | Where is thinking routed? | `runtime/complexity.py` | `ThinkingBudget:132`; budget from `THINKING_BUDGET` (`config.py:78`, default 10) |
-| Where are retry nudges applied? | `runtime/dispatch_context.py` | `:79` (IC); the decomposition retry nudge is at `org_ops.py:489` |
+| Where are retry nudges applied? | `runtime/dispatch_context.py` | `:79` (IC); the decomposition retry nudge is at `dispatch_reports.py:55` |
 | Where is the iteration cap checked? | `runtime/session.py` | `:574` in `_decide`; default `max_iterations=2` at `run_session.py:273` |
 | Where is log rotation? | `runtime/history.py` | `_rotate:104` — rename to `<name>.<n>.jsonl`, first free `n` |
 | Where are atomic writes? | `runtime/atomic.py` | falls back to a direct write / copy+remove when `os.replace` is denied |

@@ -60,7 +60,7 @@ def _rel(path: str) -> str:
 
     A relative *path* is resolved against ``ROOT`` (not the CWD), so the
     result uses the platform separator and the scoping checks in
-    ``can_edit`` can split it reliably.
+    ``edit_reason`` can split it reliably.
     """
     candidate = path if os.path.isabs(path) else os.path.join(ROOT, path)
     real = os.path.realpath(candidate)
@@ -140,11 +140,6 @@ def edit_reason(role, path: str) -> tuple:
                    f"(departments/<dept>/<team>/), org tooling "
                    f"(runtime/org/roles/pods), MISSION.md, or a department "
                    f"policy")
-
-
-def can_edit(role, path: str) -> bool:
-    """True if *role* may write *path* (see `edit_reason` for the why)."""
-    return edit_reason(role, path)[0]
 
 
 def read_reason(role, path: str) -> tuple:

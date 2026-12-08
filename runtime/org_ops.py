@@ -10,7 +10,7 @@ import re
 import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from prompts import BOOTSTRAP_INSTRUCTION, BOOTSTRAP_RETRY, IC_RETRY_NUDGE
+from prompts import BOOTSTRAP_INSTRUCTION, BOOTSTRAP_RETRY
 from org.tiers import DEVILS_ADVOCATE_ROLE
 from roles.base import Role
 from roles.worker import worker_output_schema
@@ -466,32 +466,6 @@ def bootstrap(
     if da is not None:
         created.append(da)
     return created
-
-
-# ---: contained invoke (one corrective retry — error containment) ---
-# (The Phase-3 department-cap allotment — `allot_department_caps` + Pod A —
-# was removed: the headcount is no longer allotted by the leader. Only the
-# contained invoke below remains.)
-
-def _invoke_contained(backend, role: Role, ctx: str, reasoning,
-                      phase: Optional[int]) -> Tuple[Optional[Dict[str, Any]],
-                                                     Optional[str]]:
-    """Invoke a role with **one corrective retry** on a failure (error
-    containment — the same one-retry pattern as `_invoke_ic` in
-    `runtime/dispatch_common.py`). Returns ``(output, error)``: on success
-    ``error`` is None; if the corrective retry also fails, ``output`` is None
-    and ``error`` is a visible description (the caller records it and
-    continues — one hiccup must not kill the run)."""
-    try:
-        return backend.invoke(role, ctx, reasoning=reasoning, phase=phase), None
-    except Exception as e:
-        try:
-            return backend.invoke(role, ctx + IC_RETRY_NUDGE,
-                                  reasoning=reasoning, phase=phase), None
-        except Exception as e2:
-            return None, (f"{type(e).__name__}: {e} "
-                          f"(corrective retry failed: {type(e2).__name__}: "
-                          f"{e2})")
 
 
 # --- Hire / fire -----------------------------------------------------------

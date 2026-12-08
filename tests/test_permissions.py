@@ -30,11 +30,11 @@ def make_role(architype, department="", team="", status="active"):
 # --- OBSERVABILITY -----------------------------------------------------------
 
 def test_observability_locked_for_every_role():
-    assert not P.can_edit(make_role("leader"), "observability/metrics.json")
-    assert not P.can_edit(
-        make_role("department_head", "hr"), "observability/dashboard.py")
-    assert not P.can_edit(
-        make_role("ic", "engineering", "development"), "observability/web/app.js")
+    assert not P.edit_reason(make_role("leader"), "observability/metrics.json")[0]
+    assert not P.edit_reason(
+        make_role("department_head", "hr"), "observability/dashboard.py")[0]
+    assert not P.edit_reason(
+        make_role("ic", "engineering", "development"), "observability/web/app.js")[0]
 
 
 def test_observability_write_refused_before_any_write():
@@ -57,28 +57,28 @@ def test_sandbox_allows_inside():
 # --- MISSION ---------------------------------------------------------------
 
 def test_mission_locked_for_non_leaders():
-    assert not P.can_edit(make_role("ic", "engineering", "development"), "MISSION.md")
-    assert not P.can_edit(make_role("department_head", "engineering"), "MISSION.md")
-    assert not P.can_edit(make_role("manager", "engineering"), "MISSION.md")
+    assert not P.edit_reason(make_role("ic", "engineering", "development"), "MISSION.md")[0]
+    assert not P.edit_reason(make_role("department_head", "engineering"), "MISSION.md")[0]
+    assert not P.edit_reason(make_role("manager", "engineering"), "MISSION.md")[0]
 
 
 def test_mission_allowed_for_leader():
-    assert P.can_edit(make_role("leader"), "MISSION.md")
+    assert P.edit_reason(make_role("leader"), "MISSION.md")[0]
 
 
 # --- META (the rules themselves) ------------------------------------------
 
 def test_permission_module_read_only_for_everyone():
     module = os.path.join("runtime", "permissions.py")
-    assert not P.can_edit(make_role("leader"), module)
-    assert not P.can_edit(make_role("department_head", "engineering"), module)
-    assert not P.can_edit(make_role("ic", "engineering", "development"), module)
+    assert not P.edit_reason(make_role("leader"), module)[0]
+    assert not P.edit_reason(make_role("department_head", "engineering"), module)[0]
+    assert not P.edit_reason(make_role("ic", "engineering", "development"), module)[0]
 
 
 def test_org_invariants_and_contract_read_only():
     leader = make_role("leader")
-    assert not P.can_edit(leader, os.path.join("org", "tiers.py"))
-    assert not P.can_edit(leader, os.path.join("roles", "base.py"))
+    assert not P.edit_reason(leader, os.path.join("org", "tiers.py"))[0]
+    assert not P.edit_reason(leader, os.path.join("roles", "base.py"))[0]
 
 
 # --- READ GATE ----------------------------------------------------
@@ -160,17 +160,17 @@ def test_read_gate_logs_cross_team_read(monkeypatch):
 
 def test_dept_policy_only_own_head():
     policy = os.path.join("departments", "engineering", "ENGINEERING_POLICY.md")
-    assert P.can_edit(make_role("department_head", "engineering"), policy)
-    assert not P.can_edit(make_role("department_head", "hr"), policy)
-    assert not P.can_edit(make_role("ic", "engineering", "development"), policy)
+    assert P.edit_reason(make_role("department_head", "engineering"), policy)[0]
+    assert not P.edit_reason(make_role("department_head", "hr"), policy)[0]
+    assert not P.edit_reason(make_role("ic", "engineering", "development"), policy)[0]
 
 
 # --- Team dirs -------------------------------------------------------------
 
 def test_team_file_only_own_dept():
     f = os.path.join("departments", "engineering", "development", "work.py")
-    assert P.can_edit(make_role("ic", "engineering", "development"), f)
-    assert not P.can_edit(make_role("ic", "hr", "hirings"), f)
+    assert P.edit_reason(make_role("ic", "engineering", "development"), f)[0]
+    assert not P.edit_reason(make_role("ic", "hr", "hirings"), f)[0]
 
 
 # --- write_file respects permissions --------------------------------------
