@@ -39,6 +39,9 @@ REM spaces, so cmd /k with bare arguments is safe.
 REM Flags match QWEN_4.bat config B: --usecuda (not --usecublas), --quantkv
 REM q8_0 (not q4_0), 262K context, --moecpu 12 (MoE weights of the first 12
 REM layers stay on CPU), all other layers on GPU.
+if not exist D:\LLM\tmp mkdir D:\LLM\tmp
+set TEMP=D:\LLM\tmp
+set TMP=D:\LLM\tmp
 start "KoboldCpp Server" /d %KOBOLDCPP_DIR% cmd /k koboldcpp.exe --model %MODEL_PATH% --usecuda --gpulayers 99 --contextsize 262144 --flashattention --quantkv q8_0 --jinja --jinjatools --port %KOBOLD_PORT% --moecpu 12
 
 echo Waiting for the model to finish loading - this can take a few minutes on
@@ -55,7 +58,8 @@ if %TRIES% GEQ 200 (
     exit /b 1
 )
 REM Heartbeat so a slow load is visibly progress, not a frozen window.
-if %TRIES% MOD 10 EQU 0 echo   ... still loading - %TRIES%/200 checks so far
+set /a REM10=TRIES %% 10
+if %REM10% EQU 0 echo   ... still loading - %TRIES%/200 checks so far
 timeout /t 3 >nul
 goto waitloop
 
