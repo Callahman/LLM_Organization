@@ -47,10 +47,8 @@ MAX_ORG_ROLES = 60
 def _check_ic_cap(org: OrgState, new_role: Role,
                   direct_ic_cap: int = DIRECT_IC_CAP) -> None:
     """The N-IC direct-report cap — enforced for **BOTH** a department head
-    and a manager (previously it returned early for managers, so a manager
-    could hire unlimited ICs — the unbounded IC explosion that drove the org
-    to the hard backstop). The cap bounds each boss's direct ICs so the
-    headcount stays finite even when the team caps are not allocated."""
+    and a manager. The cap bounds each boss's direct ICs so the headcount
+    stays finite even when the team caps are not allocated."""
     if new_role.architype != "ic":
         return
     boss = org.get(new_role.reports_to) if new_role.reports_to else None

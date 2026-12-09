@@ -18,10 +18,10 @@ changed behavior.
 From the repo root. `conftest.py` auto-loads (pytest loads the rootdir
 `conftest.py` for every run), so there is nothing to configure. Two things it
 does that matter: it **points `--basetemp` at a fresh directory inside the
-session workspace** when none was given (`pytest_configure`, `:169-181`) — the
+session workspace** when none was given (`pytest_configure`) — the
 system temp dir is a fixed location that gets tainted and stays tainted — and it
 **redirects every repo-relative write into the test's own tmp dir** via the
-autouse `isolate_filesystem` fixture (`:43-73`), the fix for defect D1.
+autouse `isolate_filesystem` fixture.
 
 ---
 
@@ -64,15 +64,15 @@ copy+remove). `conftest.py` does not patch this — it is a production concern.
 
 ---
 
-## Defect D1 — the isolation fixture
+## The isolation fixture
 
-`isolate_filesystem` (`conftest.py:43-73`) is **autouse**, so it applies to every
-test. It exists because the suite used to rewrite the repository's real generated
+`isolate_filesystem` (`conftest.py`) is **autouse**, so it applies to every
+test. It exists so no test can rewrite the repository's real generated
 state (`state/`, `MISSION.md`, `pods/transcripts/`, `departments/`, `reports/`,
-`history/`) on every run, destroying user data. Two mechanisms made that
-possible: `runtime.session` resolved its default paths against the process **cwd**
-(and several tests built a `Session` without overriding them), and the phase
-modules carry relative defaults such as `transcripts_dir="pods/transcripts"`.
+`history/`) on every run and destroy user data. Two mechanisms would otherwise
+allow that: `runtime.session` resolves its default paths against the process
+**cwd** (and several tests build a `Session` without overriding them), and the
+phase modules carry relative defaults such as `transcripts_dir="pods/transcripts"`.
 
 The fixture closes both at once:
 
@@ -120,7 +120,7 @@ reintroduce D1 by forgetting an override. The companion
 | `test_history.py` | 141 | 6 | `runtime/history.py` — audit trail + archives |
 | `test_intake.py` | 186 | 5 | `runtime/intake.py` — the Phase 1 clarifying Q&A loop |
 | `test_intake_mission_unchanged.py` | 169 | 6 | Intake (Phase 1) + Mission (Phase 2) largely unchanged |
-| `test_isolation.py` | 141 | 2 | **Test-isolation guards — defect D1** |
+| `test_isolation.py` | 141 | 2 | **Test-isolation guards** |
 | `test_llm_api.py` | 702 | 32 | The real backend (`runtime/llm_api.py`), offline |
 | `test_memory.py` | 188 | 9 | `MemoryBackend` — per-role isolated memory |
 | `test_mission.py` | 153 | 5 | `runtime/mission.py` — codification + permission flow |

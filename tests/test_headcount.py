@@ -5,9 +5,8 @@ and the **team caps** (a cap per team, summing to <= the department cap) are
 stored on the org so they are queryable at each hire. A hire that would exceed
 a cap is blocked / escalated.
 
-(The leader's Phase-3 department-cap allotment and the head's Phase-4 team-cap
-allotment were removed — the headcount is no longer allotted by the leader or
-the head; the team caps are an even-split default, finalized by Pod B.)
+(The leader and the head do not allot headcount: the team caps are an
+even-split default, finalized by Pod B.)
 
 This file tests the cap chain: the Phase 5 team-cap check, the Pod B error
 containment, and the ``HEAD_COUNT_TOTAL`` config knob.
@@ -79,8 +78,8 @@ def test_allot_team_caps_contains_pod_failure(tmp_path):
                team="pipelines", reports_to="head1")
     org.add_role(mgr)
     inner = StubBackend()
-    # The head is only invoked for Pod B (the LLM allotment was removed) — the
-    # even-split caps (10 // 1 = 10) are the final.
+    # The head is only invoked for Pod B — the even-split caps (10 // 1 = 10)
+    # are the final.
     inner.set_script("head1", [
         {"summary": "agenda", "agenda": "finalize the team caps"},  # pod agenda
         {"summary": "speak", "findings": []},  # pod speak (the head is a member)

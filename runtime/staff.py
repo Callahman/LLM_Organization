@@ -1,8 +1,7 @@
 """Phase 5 (Staff) — the per-team manager workflow (IC decomposition + hiring).
 
-A pure split out of the old monolithic ``runtime/dispatch.dispatch`` (Epic:
-the 8-phase restructure). Phase 5 (Staff) consumes the ``PlanResult`` from
-Phase 4 (Plan) and does, per team objective:
+Phase 5 (Staff) consumes the ``PlanResult`` from Phase 4 (Plan) and does, per
+team objective:
 
 - **Manager branch** (the team objective names a manager, hired in Plan): the
   manager decomposes its team objective into **IC tasks**, and the **ICs**

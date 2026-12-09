@@ -1,8 +1,6 @@
-"""Unit tests for `org/tiers.py` — the visibility/communication/pod invariants
-( Definition of Done).
+"""Unit tests for `org/tiers.py` — the visibility/communication/pod invariants.
 
-Worked examples (originally specified in `Organization_Outline.md` §2.4 and
-§2.8, removed in commit 9cc0ac8 — `org/tiers.py` is now the authority):
+Worked examples (`org/tiers.py` is the authority):
 - a role can only read its team's department directory;
 - department heads and the leader cannot read any code;
 - an IC cannot pod with a department head (2-tier spread);
@@ -167,9 +165,8 @@ def test_can_communicate_enforced_in_form_pod():
 
 
 def test_can_read_code_enforced_note_present():
-    """can_read_code is documented as **enforced** (the gap is filled
-    the read gate wires the invariant into the live path), no longer
-    advisory."""
+    """can_read_code is documented as **enforced** (the read gate wires the
+    invariant into the live path), not advisory."""
     import inspect
     doc = inspect.getdoc(tiers.can_read_code) or ""
     assert "Enforced" in doc

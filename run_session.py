@@ -176,7 +176,7 @@ def main() -> None:
              "this to start a brand-new mission.")
     parser.add_argument(
         "--dry-run", action="store_true",
-        help="D7: preview what a run would do — the pipeline runs end-to-end "
+        help="preview what a run would do — the pipeline runs end-to-end "
               "against the REAL project (no throwaway temp dir), so its state "
               "(history/, departments/, state/, MISSION.md, pods/) is written "
               "to the real project. You see the hires / mission draft / "
@@ -205,13 +205,12 @@ def main() -> None:
     # which has no idle bound at all). All can be overridden via the
     # environment (LLM_TIMEOUT_SECONDS / LLM_IC_TIMEOUT_SECONDS) without
     # touching this file.
-    # D1: the config is loaded centrally (runtime/config.py) — every .env
+    # The config is loaded centrally (runtime/config.py) — every .env
     # org-tuning knob is mapped to its Session config key (with the right
-    # cast), so a knob like CONFIDENCE_THRESHOLD actually changes behavior
-    # (before, only the two timeout backstops were passed and the rest used
-    # hardcoded defaults). Unknown/unused .env keys produce a visible warning.
+    # cast), so a knob like CONFIDENCE_THRESHOLD actually changes behavior.
+    # Unknown/unused .env keys produce a visible warning.
     config = load_config()
-    # D7: --dry-run previews a run against the REAL project (no throwaway temp
+    # --dry-run previews a run against the REAL project (no throwaway temp
     # dir) — the pipeline runs end-to-end and its state (history/, departments/,
     # state/, MISSION.md, pods/) is written to the real project, so the operator
     # can inspect the actual artifacts a run would produce.
@@ -268,7 +267,7 @@ def main() -> None:
         user_answer_fn=user_answer_fn,
         user_permission_fn=user_permission_fn,
         approver_fn=approver_fn,
-        # D6: the Phase 4/5 iteration cap is config-driven (MAX_ITERATIONS in
+        # The Phase 4/5 iteration cap is config-driven (MAX_ITERATIONS in
         # env, default 2) — not hardcoded.
         max_iterations=config.get("max_iterations", 2),
         revisit=(run_mode == "revisit"),

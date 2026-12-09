@@ -1,12 +1,10 @@
 """Phase 4 (Plan) — the leader decomposition + the per-department head workflow.
 
-A pure split out of the old monolithic ``runtime/dispatch.dispatch`` (Epic:
-the 8-phase restructure). Phase 4 (Plan) does:
+Phase 4 (Plan) does:
 
 1. The **leader** decomposes the mission into **department objectives**
    (invoked with the efficiency panel; its ``leader_replacement`` /
-   ``resourcing`` / ``efficiency`` side-effects are handled here, as in the
-   old dispatch).
+   ``resourcing`` / ``efficiency`` side-effects are handled here).
 2. Every department head authors its **department POLICY** +
    **POLICY_SUMMARY** (``generate_head_policies``) BEFORE it decomposes.
 3. Each department head decomposes its department objective into **team
@@ -92,9 +90,8 @@ def _allot_team_caps(org: OrgState, backend, head: Role,
     no-op if the department has no cap allotted (the org then falls back to
     the per-manager IC cap).
 
-    (The head's own LLM allotment of the team caps was removed — the headcount
-    is no longer allotted by the head; the caps are an even-split default,
-    finalized by Pod B.)
+    (The team caps are an even-split default finalized by Pod B; the head's
+    LLM does not allot them.)
 
     **Error containment** (a headcount hiccup must not kill the run): a Pod B
     failure is contained (a visible org event; the even-split caps stand — the
@@ -105,8 +102,8 @@ def _allot_team_caps(org: OrgState, backend, head: Role,
         return
     teams = [t.get("team") or t.get("manager_id", "") for t in team_objectives]
     # The team caps default to an **even split** of the department cap across
-    # the teams (the head's own LLM allotment was removed — the headcount is
-    # no longer allotted by the head; the caps are finalized by Pod B below).
+    # the teams (the caps are finalized by Pod B below; the head's LLM does
+    # not allot them).
     # The cap chain must NOT silently collapse to no caps — with no team caps
     # the only backstop left is the hard org-size cap.
     caps: Dict[str, int] = {}
@@ -156,9 +153,9 @@ def _allot_team_caps(org: OrgState, backend, head: Role,
             org.log_event("headcount_pod_failed", head.id, None,
                           {"error": str(e)})
         else:
-            # Fix 2: an invoke failure is now contained INSIDE run_pod (not
-            # propagated out of it), so the except branch above no longer sees
-            # it. Log the contained failure here (from the pod's flag) so the
+            # An invoke failure is contained INSIDE run_pod (not propagated out
+            # of it), so the except branch above does not see it. Log the
+            # contained failure here (from the pod's flag) so the
             # containment is visible — a visible org event; the head's
             # allotment stands (the head has final say).
             if pod.had_failure:

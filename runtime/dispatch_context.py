@@ -1,5 +1,4 @@
-"""Dispatch context + policy I/O (Epic 3.1b — a pure move out of
-``runtime/dispatch_common.py``).
+"""Dispatch context + policy I/O.
 
 The small filesystem / path helpers the dispatch shares (the department
 policy markdown read + write, the team work path, the file-type segmentation

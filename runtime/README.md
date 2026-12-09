@@ -129,10 +129,8 @@ per-chunk log was ~23 MB per 91-minute run (`session.py:136-142`).
   `LLMTimeoutError`; a malformed output is retried once with a nudge
   (`dispatch_context._invoke_ic`); a failed IC propagates an upward report rather
   than being dropped.
-- **The `dispatch.py` shim is deleted** (Epic 3.2 / defect D9; the tombstone was
-  removed 2026-12-08). The Phase 4-6 helpers **and the `dispatch()` sequence**
-  live in the `dispatch_*` siblings (`dispatch_common` is a re-export facade);
-  production drives the phase modules directly (`session.py:990,1007,1025`) —
+- **The dispatch helpers live in the `dispatch_*` siblings** (`dispatch_common`
+  is a re-export facade); production drives the phase modules directly —
   import from `dispatch_common` (or the specific sibling).
 
 ---

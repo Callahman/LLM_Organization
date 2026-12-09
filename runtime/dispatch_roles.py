@@ -1,5 +1,4 @@
-"""Dispatch role lifecycle (Epic 3.1b — a pure move out of
-``runtime/dispatch_common.py``).
+"""Dispatch role lifecycle.
 
 Hiring, firing, reassigning, and automating the roles the dispatch spins up:
 ``_ensure_role`` / ``_fire_role`` (through the HR approval matrix, with the

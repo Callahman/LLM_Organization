@@ -90,7 +90,7 @@ def _session_with_da(tmp_path, isolated_session_config, da_verdict,
     return session
 
 
-# --- A1: the role is always created in bootstrap ----------------------------
+# --- the role is always created in bootstrap --------------------------------
 
 def test_bootstrap_always_creates_devils_advocate(tmp_path):
     """The role is **always created** in Org bootstrap — even when the leader
@@ -122,7 +122,7 @@ def test_bootstrap_always_creates_devils_advocate(tmp_path):
                for e in org.events)
 
 
-# --- A2: cross-department reads scoped to the role + the leader -------------
+# --- cross-department reads scoped to the role + the leader -----------------
 
 def test_devils_advocate_cross_department_read():
     """The role + the leader can read **other departments'** directories
@@ -147,7 +147,7 @@ def test_devils_advocate_cross_department_read():
     assert not tiers.can_read_code(ic, "departments/engineering/core/b.py")
 
 
-# --- A3: the role "listens" to the leader's + heads' pods -------------------
+# --- the role "listens" to the leader's + heads' pods -----------------------
 
 def test_devils_advocate_listens_to_leader_pod():
     """The role "listens" to any pod the **leader** is in (it observes the
@@ -203,7 +203,7 @@ def test_log_devils_advocate_listening_records_event(tmp_path):
     assert events[0]["target"] == pod.id
 
 
-# --- A4: the Phase-7 verdict ------------------------------------------------
+# --- the Phase-7 verdict -----------------------------------------------------
 
 def test_phase7_verdict_returned(tmp_path, isolated_session_config):
     """Phase 7: the role's gut check returns a `clean` verdict — it is stored
@@ -241,7 +241,7 @@ def test_phase7_missing_role_returns_none(tmp_path, isolated_session_config):
                for e in session.org.events)
 
 
-# --- A5: the Phase-8 consequence --------------------------------------------
+# --- the Phase-8 consequence ------------------------------------------------
 
 def test_phase8_flag_blocks_stop(tmp_path, isolated_session_config):
     """Phase 8: a `flag` **blocks a stop** — even when the leader decides
@@ -281,7 +281,7 @@ def test_phase8_clean_verdict_does_not_block_stop(tmp_path,
     assert "devils_advocate_flag" not in evaluation
 
 
-# --- A6: the reporting pods skip the role -----------------------------------
+# --- the reporting pods skip the role ---------------------------------------
 
 def test_reporting_pod_skip_devils_advocate(tmp_path, isolated_session_config):
     """The **reporting pods** (Phase 7) skip the role — it is a special

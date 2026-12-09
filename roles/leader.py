@@ -5,8 +5,7 @@ At startup no other role exists and no other personality is active. The Leader
 is the only agent that interacts with the user during intake and mission
 codification.
 
-Unique powers (originally specified in `Organization_Outline.md` §2.2, removed
-in commit 9cc0ac8 — the code is now the authority):
+Unique powers:
 1. The only editor of `MISSION.md` — and must seek user permission before
    every edit.
 2. The only role that can hire/fire department heads (HR-approved).

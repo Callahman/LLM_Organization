@@ -226,8 +226,8 @@ Two implementations ship in the repo:
   mid-JSON (an "Unterminated string" parse error). `.env.example` ships
   `32768` for that headroom. Thinking **is** suppressible on Qwen4-35B-A3B via
   `chat_template_kwargs: {"enable_thinking": false}`, which the code sends on
-  the `Reasoning.LOW` path (audit Story 7.2 — the old `/no_think` marker is
-  inert on this model and was removed); HIGH-reasoning calls still think
+  the `Reasoning.LOW` path (the `/no_think` marker is inert on this model, so
+  the chat-template switch is used instead); HIGH-reasoning calls still think
   fully, so the headroom is still required.
 - **`StubBackend`** (`LLM_BACKEND=stub`) — the offline fallback:
   deterministic, scripted per role. Every loop/budget/schema check runs

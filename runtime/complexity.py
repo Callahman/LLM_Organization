@@ -192,12 +192,11 @@ class RoutingBackend(LLMBackend):
                reasoning: Optional[Reasoning] = None,
                timeout: Optional[float] = None,
                phase: Optional[int] = None) -> Dict[str, Any]:
-        # D2: the phase to LOG and to ROUTE (explicit from the call site, or
-        # parsed from the context as a fallback). The explicit phase is what
-        # matters: MemoryBackend re-wraps the context ("ROLE:...") before this
-        # runs, so the "PHASE N" marker is gone from the context — relying on
-        # parse_phase(context) routed non-explicit invokes (Phase 2 mission, IC
-        # work) to LOW and logged phase: -1.
+        # The phase to LOG and to ROUTE (explicit from the call site, or parsed
+        # from the context as a fallback). The explicit phase is what matters:
+        # MemoryBackend re-wraps the context ("ROLE:...") before this runs, so
+        # the "PHASE N" marker is gone from the context — parse_phase(context)
+        # alone would misclassify non-explicit invokes (Phase 2 mission, IC work).
         log_phase = phase if phase is not None else parse_phase(context)
         level = (
             reasoning

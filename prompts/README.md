@@ -101,8 +101,8 @@ Together with `test_intake_context_uses_intake_rules` (`:169`), they make the
 4. **A prompt change is a behavior change.** Unlike a code comment, editing one
    of these strings changes what the model does. Treat it with the same care as a
    logic change — and note that the repo's two remaining stale
-   HR/Safety/Morality references (`:109`, `:129`) were deliberately **not**
-   reworded during the Epic 1 documentation pass for exactly this reason.
+   HR/Safety/Morality references were deliberately **not**
+   reworded, for exactly this reason.
 
 ---
 

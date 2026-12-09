@@ -1,5 +1,5 @@
 """Unit tests for `runtime/guard.py` — the bounded-retry guard for the
-operator-supplied user-approval callbacks (Story 3.3 coverage rebalance).
+operator-supplied user-approval callbacks.
 
 `guarded_call` retries a failing callback up to `max_attempts` times, writing a
 visible `[session] user-approval call failed` note to stderr each time, and

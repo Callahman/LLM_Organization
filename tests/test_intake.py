@@ -1,5 +1,4 @@
-"""Unit tests for `runtime/intake.py` — the Phase 1 clarifying Q&A loop
-( Definition of Done).
+"""Unit tests for `runtime/intake.py` — the Phase 1 clarifying Q&A loop.
 
 A hand-run intake on a deliberately vague prompt asks sensible questions,
 converges (or marks assumptions), and writes the audit trail; a clear prompt

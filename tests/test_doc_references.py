@@ -1,30 +1,28 @@
-"""Guard against dangling ``*.md`` references (defect D4, permanently closed).
+"""Guard against dangling ``*.md`` references.
 
-D4 was three docstrings pointing at files that do not exist
-(``Organization_Outline.md``, ``EXECUTION_CHECKLIST.md``,
-``OBSERVABILITY_CHECKLIST.md`` — deliberately removed in commit 9cc0ac8). An
-LLM agent following those pointers hunts for files that are not there.
+A docstring that points at a file which does not exist sends an LLM agent
+hunting for files that are not there.
 
 This test extracts every ``*.md`` filename token from the tracked source and
 docs and asserts each one resolves to a real file somewhere in the repo, with
 three documented exemptions:
 
-1. **Historical references** — the three removed files are still *named* (as
-   history) in reworded docstrings; they are allowlisted with the reason.
+1. **Historical references** — a few removed planning docs are still *named*
+   (as history) in docstrings; they are allowlisted with the reason.
 2. **Runtime-generated paths** — ``MISSION.md``, ``state/mission_draft.md``
-   and ``*_POLICY.md`` are created by the pipeline at runtime (Epic 0.2: a
-   fresh clone does not ship them), so they are not expected in the repo.
+   and ``*_POLICY.md`` are created by the pipeline at runtime (a fresh clone
+   does not ship them), so they are not expected in the repo.
 3. **Template fragments** — tokens containing ``{``/``}``/``<``/``>`` are
    f-string / placeholder fragments (``f"{dept.upper()}_POLICY.md"``), not
    references. The ``\\b`` boundary in the token regex also keeps
    ``hashlib.md5(...)`` from matching as ``hashlib.md``.
 
 Scope: ``.py`` and ``.md`` files. ``AUDIT_PLAN.md`` and ``audit-archive/``
-are excluded — they are the audit's own historical record and quote old
-filenames by design. ``tests/`` is excluded because its ``.md`` mentions are
-fixture data (e.g. ``departments/analytics/pipelines/extractor.md``), not
-documentation pointers. Generated-state directories (``state/``, ``history/``,
-``departments/``, ...) are excluded — they are runtime output, not source.
+are excluded — they quote old filenames by design. ``tests/`` is excluded
+because its ``.md`` mentions are fixture data (e.g.
+``departments/analytics/pipelines/extractor.md``), not documentation pointers.
+Generated-state directories (``state/``, ``history/``, ``departments/``, ...)
+are excluded — they are runtime output, not source.
 """
 
 from __future__ import annotations
@@ -34,11 +32,11 @@ import re
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Never scanned: not source, or the audit's own historical record.
+# Never scanned: not source, or archived audit material.
 SKIP_DIRS = {
     ".git", ".venv", "__pycache__", ".pytest_cache", ".tmp",
     "audit-archive", "tests",
-    # generated runtime state (Epic 0.2: created at runtime, not shipped)
+    # generated runtime state (created at runtime, not shipped)
     "state", "history", "pods", "departments", "reports", "archives",
     "automations",
 }
@@ -48,17 +46,16 @@ SKIP_FILES = {"AUDIT_PLAN.md"}
 # not match as "hashlib.md").
 MD_TOKEN = re.compile(r"[A-Za-z0-9_./\\-]+\.md\b")
 
-# Deliberately removed in commit 9cc0ac8 ("Test fix and remove old markdowns");
-# the remaining references are historical notes naming the file and the commit
-# that removed it (audit Story 1.2). Allowlisted, not dangling.
+# Planning docs that are not shipped; docstrings may still name them as
+# historical notes. Allowlisted, not dangling.
 HISTORICAL_REMOVED = {
     "Organization_Outline.md",
     "EXECUTION_CHECKLIST.md",
     "OBSERVABILITY_CHECKLIST.md",
 }
 
-# Created by the pipeline at runtime; a fresh clone does not ship them
-# (Epic 0.2). Not expected to exist in the repo. "POLICY.md" is the bare
+# Created by the pipeline at runtime; a fresh clone does not ship them.
+# Not expected to exist in the repo. "POLICY.md" is the bare
 # conceptual name for the runtime-generated `<DEPT>_POLICY.md` files
 # (e.g. "the head's POLICY.md" in roles/worker.py).
 RUNTIME_GENERATED = {

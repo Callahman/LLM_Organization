@@ -71,7 +71,7 @@ def test_pod_transcript_active_vs_closed():
 
 
 def test_solo_pod_closes_on_close_entry():
-    # A1: a solo pod that emits a terminal `close` step (when its phase
+    # A solo pod that emits a terminal `close` step (when its phase
     # completes) is marked closed, so the dashboard moves it to the historical
     # list (not stuck on the active pane).
     w = Watcher(root="/nonexistent")
@@ -103,7 +103,7 @@ def test_dashboard_views_non_leader_solo_pod():
 
 
 def test_seed_transcripts_ingests_closed_history(tmp_path):
-    # A1: seed_transcripts ingests every **existing** transcript as closed
+    # seed_transcripts ingests every **existing** transcript as closed
     # history (from a prior run) so the historical list is populated at
     # startup. The pod is marked closed regardless of its entries.
     tdir = tmp_path / "pods" / "transcripts"
@@ -120,7 +120,7 @@ def test_seed_transcripts_ingests_closed_history(tmp_path):
 
 
 def test_ingest_halt_event_appends_to_state():
-    # A6: the halt pane lists Safety/Morality halt events (from
+    # The halt pane lists Safety/Morality halt events (from
     # halt_events.jsonl). ingest_halt appends the event to the state.
     w = Watcher(root="/nonexistent")
     w.ingest_halt({"kind": "safety_halt", "reason": "policy violation",
@@ -131,7 +131,7 @@ def test_ingest_halt_event_appends_to_state():
 
 
 def test_last_stream_ts_exposed_in_snapshot():
-    # A6: the staleness gauge reads "last stream chunk ts" from the snapshot
+    # The staleness gauge reads "last stream chunk ts" from the snapshot
     # (the dashboard computes seconds-since = ts - last_stream_ts).
     w = Watcher(root="/nonexistent")
     w.ingest_stream({"stream_id": "s1", "role": "leader", "model": "qwen",
@@ -311,7 +311,7 @@ def test_poll_org_chart_builds_roles_and_resolves_levels(tmp_path):
     # The "Unresolved" level event was re-resolved from the org chart.
     assert w.level_events[0]["level"] == "IC"
     # by_level: the Leader is always exactly 1 (not in the org chart); a
-    # fired role keeps its roster entry but no longer counts.
+    # fired role keeps its roster entry but does not count.
     assert w._by_level() == {"Leader": 1, "Head": 1, "Manager": 1, "IC": 1}
     snap = w.snapshot()
     assert snap["agents"]["by_level"] == {"Leader": 1, "Head": 1,

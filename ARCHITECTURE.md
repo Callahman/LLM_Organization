@@ -242,7 +242,7 @@ The single most useful table for an agent. Each row: the question, and the file
 - **Prompt text is behavior.** Editing a string in `prompts/` changes what the
   model does — see [`prompts/README.md`](prompts/README.md).
 - **The suite is the gate.** 337 tests, offline, ~17 s. `conftest.py` isolates
-  every write into a temp dir (defect D1) — see [`tests/README.md`](tests/README.md).
+  every write into a temp dir — see [`tests/README.md`](tests/README.md).
 
 ---
 

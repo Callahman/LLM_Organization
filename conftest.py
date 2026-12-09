@@ -15,7 +15,7 @@ The DSH file sandbox has two quirks that break pytest out of the box:
 2. **Denied atomic renames** — ``os.replace`` (the write-tmp-then-swap rename)
    is intermittently denied. The code handles this in ``runtime/atomic.py``
    (each atomic write / rename falls back to a direct write / copy+remove), so
-   a denied rename no longer crashes the run.
+   a denied rename does not crash the run.
 
 This ``conftest.py`` auto-loads (pytest loads the rootdir ``conftest.py`` for
 every run) and fixes quirk #1 by:
@@ -44,10 +44,10 @@ import pytest
 def isolate_filesystem(tmp_path, monkeypatch):
     """Redirect **every** repo-relative write into this test's own tmp dir.
 
-    Defect **D1**: the test suite used to rewrite the repository's real
-    generated state (``state/``, ``MISSION.md``, ``pods/transcripts/``,
-    ``departments/``, ``reports/``, ``history/``) on every run, destroying
-    user data. Two mechanisms made that possible:
+    Without this, tests could rewrite the repository's real generated state
+    (``state/``, ``MISSION.md``, ``pods/transcripts/``, ``departments/``,
+    ``reports/``, ``history/``) on every run, destroying user data. Two
+    mechanisms make that possible:
 
     1. ``runtime.session`` resolved its default paths against the process
        cwd, and several tests built a ``Session`` without overriding them;
@@ -57,7 +57,7 @@ def isolate_filesystem(tmp_path, monkeypatch):
        ``transcripts_dir="pods/transcripts"``, which resolve against cwd.
 
     This fixture closes both at once, for **every** test, so a future test
-    cannot reintroduce D1 by forgetting an override:
+    cannot reintroduce the problem by forgetting an override:
 
     - ``monkeypatch.chdir(tmp_path)`` makes every cwd-relative path land in
       the test's own directory;
@@ -81,10 +81,9 @@ def isolated_session_config(tmp_path):
     ``runtime.session`` anchors its default paths to the repo root
     (``PROJECT_ROOT``), so a test that constructs a ``Session`` without
     overriding them writes to the repository's real ``state/``,
-    ``MISSION.md``, ``pods/`` and ``history/`` — defect **D1**, which
-    destroyed generated run data during an earlier audit. This fixture is
-    the single place the isolation is expressed; tests that need extra
-    keys pass them as ``**overrides``.
+    ``MISSION.md``, ``pods/`` and ``history/``. This fixture is the single
+    place the isolation is expressed; tests that need extra keys pass them
+    as ``**overrides``.
 
     Usage::
 
@@ -112,8 +111,8 @@ def isolated_session_config(tmp_path):
 
 def _fresh_basetemp() -> Path:
     """A fresh, never-reused basetemp directly in the current working
-    directory. (A previously-used subdirectory may itself be tainted by an
-    earlier run, and creating children inside a tainted directory is denied.)
+    directory. (A reused subdirectory may itself already be tainted, and
+    creating children inside a tainted directory is denied.)
     """
     return Path(os.getcwd()) / f"pytest_basetemp_{int(time.time() * 1000)}_{os.getpid()}"
 

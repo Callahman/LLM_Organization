@@ -202,12 +202,12 @@ class OpenAIBackend(LLMBackend):
         self.on_stream: Optional[Callable[[str, str, str, str, str, str, str], None]] = None
         # The phase of the in-flight invoke (set by invoke, read by _report):
         # the backend is driven sequentially, so this is safe. Carried to the
-        # tool_calls row so the dashboard can segment calls by phase (A0).
+        # tool_calls row so the dashboard can segment calls by phase.
         self._current_phase: Optional[int] = None
         # The id of the in-flight invoke's stream (set by invoke, read
         # by _report): carried to the tool-call stat so the stream
         # aggregator can correlate the buffered chunks to the finished
-        # invoke (Rec 6: ONE bounded stream record per invoke).
+        # invoke (one bounded stream record per invoke).
         self._current_stream_id: Optional[str] = None
 
     # --- request building ---------------------------------------------------
@@ -244,15 +244,12 @@ class OpenAIBackend(LLMBackend):
           ``{"chat_template_kwargs": {"enable_thinking": False}}`` — the
           chat-template switch that actually suppresses the chain-of-thought.
 
-        **Why not a ``/no_think`` marker.** This code used to append the Qwen3
-        ``/no_think`` token to the *user message*, assuming the chat template
-        honoured it. It does not, on Qwen4-35B-A3B (defect D14). Probed against
-        the live server on 2026-12-07: the marker was inert appended to the
-        user message, prepended to it, and placed in the system message —
-        ``reasoning_content`` arrived either way, and the model even reasoned
-        *about* the marker. The chat-template switch below was verified in the
-        same session to work in the repo's real payload shape (tools mode +
-        ``stream=True``): ``reasoning_content`` disappears, the forced
+        **Why not a ``/no_think`` marker.** The Qwen3 ``/no_think`` token is
+        inert on Qwen4-35B-A3B whether appended to, prepended to, or placed in
+        the system message — ``reasoning_content`` arrives either way (and the
+        model may even reason *about* the marker). The chat-template switch
+        below (``chat_template_kwargs.enable_thinking=False``) is the reliable
+        lever: it suppresses ``reasoning_content`` while the forced
         ``submit_output`` call still lands with well-formed arguments, and an
         unknown key inside ``chat_template_kwargs`` is ignored — so the field
         is genuinely read, not silently dropped.
@@ -628,7 +625,7 @@ class OpenAIBackend(LLMBackend):
                 "mode": self.structured,
                 "outcome": outcome,
                 "error": error,
-                # D4: a non-fatal warning (e.g. a wrong-typed nested key) is
+                # A non-fatal warning (e.g. a wrong-typed nested key) is
                 # logged in its own `warning` field — NOT the `error` field —
                 # so a warning doesn't look like a failure in the audit trail.
                 "warning": warning,
@@ -641,7 +638,7 @@ class OpenAIBackend(LLMBackend):
     def _error_type(self, outcome: str, error: str) -> Optional[str]:
         """Classify a failure (`timeout|truncation|parse|transport|quarantined|
         prose_recovered|other`) so the dashboard can segment failures without
-        pattern-matching the free-form `error` string (A0). `None` on a
+        pattern-matching the free-form `error` string. `None` on a
         successful call."""
         if outcome in ("tool_call", "content_fallback"):
             return None
@@ -712,15 +709,15 @@ class OpenAIBackend(LLMBackend):
         # timeout) is the primary guard within the invoke, and a `TimeoutBackend`
         # wrapper (when present) enforces the overall per-invoke budget.
         t0 = time.time()
-        self._current_phase = phase  # carried to the tool_calls row (A0)
+        self._current_phase = phase  # carried to the tool_calls row
         payload = self._payload(role, context, reasoning)
         payload["stream"] = True
         # Progress-based idle timeout: the `read` timeout is the max time to
         # wait for the NEXT chunk. A thinking model keeps emitting chunks
         # (progress), so it never trips this even over a long think; a hung
-        # model emits no chunks, so it trips after idle_timeout seconds. This
-        # replaces the old flat wall-clock (which false-timed-out long-but-
-        # active thinks). We accumulate three buffers from the stream:
+        # model emits no chunks, so it trips after idle_timeout seconds. (A flat
+        # wall-clock bound would false-time-out long-but-active thinks.) We
+        # accumulate three buffers from the stream:
         # - reasoning_content: the model's chain-of-thought (streamed first);
         # - content: the plain reply (the content-fallback path);
         # - tool_calls args: the forced submit_output call (the tool path).
@@ -740,10 +737,9 @@ class OpenAIBackend(LLMBackend):
         # error or a non-timeout transport error is NOT retried.
         max_attempts = 1 + self.max_retries
         for attempt in range(1, max_attempts + 1):
-            # D4: reset the attempt clock each retry so the reported latency is
+            # Reset the attempt clock each retry so the reported latency is
             # PER-ATTEMPT (not cumulative across retries + backoff sleeps, which
-            # was misleading — a 3rd-attempt success looked like it took the sum
-            # of all three attempts plus the backoffs).
+            # would misreport a later-attempt success as the sum of all attempts).
             t0 = time.time()
             reasoning_buf = ""
             content_buf = ""
@@ -856,7 +852,7 @@ class OpenAIBackend(LLMBackend):
                     self._report(role, "error", t0, error="; ".join(events))
                     return out
                 if outcome == "prose_recovered":
-                    # Fix 1 + Fix 3: the model answered in pure prose (no
+                    # The model answered in pure prose (no
                     # submit_output tool call, no JSON) — it did not honor the
                     # forced tool contract. A valid envelope was recovered (the
                     # prose as the bounded `summary`, confidence 0.0 + an
@@ -881,7 +877,7 @@ class OpenAIBackend(LLMBackend):
                                  error="; ".join(events))
                 # Observability: log (not reject) a wrong-typed nested key
                 # (e.g. a free-form string instead of a JSON object) so future
-                # free-forms are visible in tool_calls.jsonl. D4: it goes in the
+                # free-forms are visible in tool_calls.jsonl. It goes in the
                 # `warning` field (not `error`) — it's non-fatal. A model quirk
                 # that called the forced tool TWICE (a placeholder + the real
                 # one) is also logged as a `warning` (the call succeeded — the

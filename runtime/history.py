@@ -131,7 +131,7 @@ class HistoryStore:
         architype, its sub-architype, its department, its team, and its
         personality — so the dashboard can segment invocations by the role's
         full identity, not just the role id. Also carries a `ts` so the
-        dashboard can chart granted-level distribution over time (A0). When
+        dashboard can chart granted-level distribution over time. When
         `role` is None only the role id (+ the explicit `department`) is
         recorded (backward compatibility)."""
         rec = {"role": role_id, "phase": phase,
@@ -173,7 +173,7 @@ class HistoryStore:
         """Record one agent self-edit result (``history/code_edits.jsonl``) —
         the source for the "code edited over time" metric. Carries `department`
         so the dashboard can segment edits by team without re-deriving it from
-        the path (A0)."""
+        the path."""
         return self._append(
             "code_edits.jsonl",
             {"ts": time.time(), "role": role_id, "path": path,
@@ -266,7 +266,7 @@ class HistoryStore:
 
     def log_halt(self, department: str, scope: str, reason: str) -> str:
         """Log a Safety/Morality halt (scoped or global). Carries a `ts` so the
-        dashboard can chart halts over time (A0)."""
+        dashboard can chart halts over time."""
         return self._append(
             "halt_events.jsonl",
             {"ts": time.time(), "department": department, "scope": scope,

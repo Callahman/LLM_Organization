@@ -1,5 +1,4 @@
-"""Unit tests for `runtime/mission.py` — mission codification + permission flow
-( Definition of Done).
+"""Unit tests for `runtime/mission.py` — mission codification + permission flow.
 
 A draft is presented, a rejection is honored (no write), an approval writes v1
 with the change log — and the runtime refuses any out-of-flow write to

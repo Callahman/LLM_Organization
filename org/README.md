@@ -4,8 +4,6 @@ Two files. `tiers.py` (222 lines) is the whole package; `__init__.py` is a
 docstring pointing here.
 
 This is the **single source of truth** for the repo's four structural invariants.
-They were originally specified in `Organization_Outline.md` §2.3–§2.4 and §2.8,
-removed in commit `9cc0ac8` — the code is now the authority.
 
 The design constraint that shapes everything here: **`tiers.py` is deliberately
 dependency-light.** It operates on any object exposing the attributes of a

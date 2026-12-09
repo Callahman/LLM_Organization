@@ -1,6 +1,5 @@
 """Unit tests for `runtime/dispatch_common.py` — the dispatch facade that
-re-exports the orchestration entry points. Production code calls it directly
-(`runtime/session.py:951,968,986`).
+re-exports the orchestration entry points. Production code calls it directly.
 
 It covers the decomposition chain that spans **Phase 4 (Plan)** — the leader
 decomposes the mission into department objectives, department heads into team
@@ -394,7 +393,7 @@ def test_dispatch_ic_corrective_retry_recovers():
     org, leader, head, mgr, ic = _org()
     inner = StubBackend()
     _decomposition_scripts(inner)
-    # Fix 2: the manager+ic pod's member speak is now contained INSIDE run_pod
+    # The manager+ic pod's member speak is contained INSIDE run_pod
     # (not propagated out of it), so the pod does NOT abort — ic1 speaks in
     # BOTH deliberation rounds (the clarification pod runs 2 rounds). ic1's
     # first TWO failures are those two pod speaks (contained); its THIRD
@@ -453,7 +452,7 @@ def test_invoke_ic_recovers_on_corrective_retry():
     assert out == {"summary": "done", "confidence": 0.9}
 
 
-# --- [content] / policy / mission wiring (the audit fixes) -------------------
+# --- [content] / policy / mission wiring -------------------------------------
 
 def test_head_output_schema_carries_policy_fields():
     # Root-cause fix: the head's forced submit_output schema must carry the

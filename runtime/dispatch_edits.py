@@ -1,5 +1,4 @@
-"""The dispatch self-edit gate (Epic 3.1b — a pure move out of
-``runtime/dispatch_common.py``).
+"""The dispatch self-edit gate.
 
 How an IC's own code changes reach the disk: the path repair (a bare
 top-level path is rewritten into the department scope the permission layer

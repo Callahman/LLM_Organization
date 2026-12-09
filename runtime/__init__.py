@@ -1,8 +1,7 @@
 """runtime — the session runtime that drives the pipeline.
 
-The 8-phase model (authoritative; `run_session.py:33-42`): Phases **1–3 run
-once**, Phases **4–8 iterate** for up to `MAX_ITERATIONS` passes
-(`runtime/session.py:958`).
+The 8-phase model: Phases **1–3 run once**, Phases **4–8 iterate** for up to
+`MAX_ITERATIONS` passes.
 
 Modules, grouped by when they run:
 
@@ -36,12 +35,11 @@ Modules, grouped by when they run:
 - `context` — per-role short-term memory + bounded prompt construction.
 - `history` — audit trail, decision journal, rolling window, archives.
 - `dispatch_common` — the shared Phase 4–6 helpers **plus `dispatch()`**, the thin
-  Phase 4→5→6 sequence wrapper the tests drive. **Split 2026-12-08** into six
-  siblings — `dispatch_orchestrate` (the `dispatch()` wrapper), `dispatch_reports`,
-  `dispatch_context`, `dispatch_pods`, `dispatch_edits`, `dispatch_roles` — with
-  `dispatch_common` kept as a re-export facade. `plan`/`staff`/`execute` are thin
-  phase drivers over it, and `dispatch()` imports them lazily to avoid a circular
-  import.
+  Phase 4→5→6 sequence wrapper the tests drive. It re-exports six siblings —
+  `dispatch_orchestrate` (the `dispatch()` wrapper), `dispatch_reports`,
+  `dispatch_context`, `dispatch_pods`, `dispatch_edits`, `dispatch_roles`.
+  `plan`/`staff`/`execute` are thin phase drivers over it, and `dispatch()`
+  imports them lazily to avoid a circular import.
 - `permissions` — the permission layer for agent self-modification. A protected
   meta-rule: no role may edit this module, the mission, or the workspace
   boundary.
@@ -59,16 +57,15 @@ Modules, grouped by when they run:
   efficiency action).
 
 **Backend-chain wrappers** (transparent `LLMBackend` decorators). The full
-chain, **outermost to innermost**, as assembled across `build_backend`
-(`runtime/session.py:105-160`) and `Session.__init__` (`:164-210`):
+chain, **outermost to innermost**:
 
     CheckpointBackend → TimingBackend → MemoryBackend
         → RoutingBackend → TimeoutBackend → raw (OpenAIBackend / StubBackend)
 
 `build_backend` builds the inner four (`Memory(Routing(Timeout(raw)))`);
-`Session.__init__` then wraps that in `TimingBackend` (`:195`) and finally
-`CheckpointBackend` (`:205`, "outermost so every invoke is counted"). Each
-wrapper delegates every other attribute, so the chain is transparent to callers.
+`Session.__init__` then wraps that in `TimingBackend` and finally
+`CheckpointBackend` ("outermost so every invoke is counted"). Each wrapper
+delegates every other attribute, so the chain is transparent to callers.
 - `timing` — per-role and per-department wall-clock time; appends to
   `history/efficiency.jsonl` for the dashboard's efficiency panel.
 - `checkpoint` — work-item crash recovery (`WorkItemTracker` +

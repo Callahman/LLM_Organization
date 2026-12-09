@@ -1,8 +1,7 @@
 """Tests for the observability data hooks.
 
-(Historically these targeted "Phase 1" of `OBSERVABILITY_CHECKLIST.md`; that
-file was removed in commit 9cc0ac8. The hooks themselves are the authority —
-see ``observability/dashboard.py``, which tails the logs these tests cover.)
+The hooks themselves are the authority — see ``observability/dashboard.py``,
+which tails the logs these tests cover.
 
 - ``OrgState.log_event`` timestamps + department details (in-memory, no files).
 - ``OpenAIBackend`` per-call outcome reporting via ``on_call`` (fake httpx,
@@ -121,15 +120,15 @@ def test_backend_reports_content_fallback_outcome(monkeypatch):
 
 
 def test_backend_reports_prose_recovered_outcome(monkeypatch):
-    # Fix 1: the model answered in pure prose (no tool call, no JSON) — a
-    # valid envelope is recovered (a visible note + a safe fallback, never a
-    # crash) and reported as a `prose_recovered` outcome (via on_call) instead
-    # of the old `error` outcome (which raised OpenAIOutputError).
+    # The model answered in pure prose (no tool call, no JSON) — a valid
+    # envelope is recovered (a visible note + a safe fallback, never a crash)
+    # and reported as a `prose_recovered` outcome (via on_call) rather than
+    # raising OpenAIOutputError.
     _install_fake_httpx(monkeypatch, _content_reply("I cannot comply."))
     stats = []
     backend = OpenAIBackend(model="m", base_url="http://x/v1")
     backend.on_call = stats.append
-    out = backend.invoke(_role(), "ctx")  # must not raise (Fix 1)
+    out = backend.invoke(_role(), "ctx")  # must not raise
     assert out["error"] == "prose_not_tool_call"
     assert stats[0]["outcome"] == "prose_recovered"
     assert stats[0]["error"]  # the offending text is visible
@@ -182,10 +181,10 @@ def test_history_store_observability_logs(tmp_path):
     assert stream[1]["text"] == "reply"
 
 
-# --- A0: the new tool_calls / code_edits / invocations fields -----------------
+# --- the tool_calls / code_edits / invocations fields ------------------------
 
 def test_backend_carries_phase_and_department(monkeypatch):
-    """A0: the tool_calls row carries `phase` (from the call site) and
+    """The tool_calls row carries `phase` (from the call site) and
     `department` (from the role), and `error_type` is None on success."""
     _install_fake_httpx(monkeypatch, _tool_reply({"summary": "s", "confidence": 0.5}))
     stats = []
@@ -200,7 +199,7 @@ def test_backend_carries_phase_and_department(monkeypatch):
 
 
 def test_error_type_classifier():
-    """A0: `_error_type` classifies a failure (timeout|truncation|parse|
+    """`_error_type` classifies a failure (timeout|truncation|parse|
     transport|other) and is None on a successful call."""
     backend = OpenAIBackend(model="m", base_url="http://x/v1")
     assert backend._error_type("tool_call", "") is None
@@ -217,7 +216,7 @@ def test_error_type_classifier():
 
 
 def test_code_edit_carries_department(tmp_path):
-    """A0: `log_code_edit` carries `department` (so the dashboard can segment
+    """`log_code_edit` carries `department` (so the dashboard can segment
     edits by team without re-deriving it from the path)."""
     h = HistoryStore(history_dir=str(tmp_path))
     h.log_code_edit("ic_x", "departments/engineering/foo.py", True,
@@ -228,7 +227,7 @@ def test_code_edit_carries_department(tmp_path):
 
 
 def test_invocation_carries_ts(tmp_path):
-    """A0: `log_invocation` carries a `ts` (so the dashboard can chart the
+    """`log_invocation` carries a `ts` (so the dashboard can chart the
     granted-level distribution over time)."""
     h = HistoryStore(history_dir=str(tmp_path))
     h.log_invocation("leader", 4, "high", "high")
@@ -239,7 +238,7 @@ def test_invocation_carries_ts(tmp_path):
 
 
 def test_watcher_ingests_halt_events():
-    """A0: the Watcher ingests `halt_events` and exposes them in the snapshot
+    """The Watcher ingests `halt_events` and exposes them in the snapshot
     (so the dashboard can chart Safety/Morality halts over time)."""
     from observability.dashboard import Watcher
     w = Watcher(root="/tmp/nonexistent")

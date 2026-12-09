@@ -1,5 +1,4 @@
-"""Dispatch orchestration (Epic 3.1b — a pure move out of
-``runtime/dispatch_common.py``).
+"""Dispatch orchestration.
 
 The prompt-context builders for every rung of the line of command (the
 bounded mission digest, the leader / head / manager / IC / policy contexts)

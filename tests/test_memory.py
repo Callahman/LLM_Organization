@@ -148,7 +148,7 @@ def test_b8_prune_stale_role_memories(tmp_path):
     assert not os.path.exists(os.path.join(directory, "stale2.json"))
 
 
-# --- [content] wiring (the audit fix) ----------------------------------------
+# --- [content] wiring --------------------------------------------------------
 
 def test_model_content_folded_into_memory():
     # [content] wiring: the model's content text (what it SAID — carried by

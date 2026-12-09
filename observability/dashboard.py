@@ -344,7 +344,7 @@ class Watcher:
 
     def seed_transcripts(self) -> None:
         """Ingest every **existing** pod transcript as **closed history** (from
-        a prior run) so the historical list is populated at startup (A1). The
+        a prior run) so the historical list is populated at startup. The
         offsets are set to the file sizes so the content isn't re-ingested until
         the file changes; the current run's pods are created *after* startup, so
         they aren't pre-existing and still appear live in the active pane.
@@ -370,7 +370,7 @@ class Watcher:
     def seed_pod_transcript(
         self, pod_id: str, entries: List[Dict[str, Any]]
     ) -> None:
-        """Ingest a **pre-existing** transcript as closed history (A1). The pod
+        """Ingest a **pre-existing** transcript as closed history. The pod
         is marked closed regardless of its entries (the prior run is over), so
         it appears in the historical list, not the active pane."""
         self.pods[pod_id] = {
@@ -463,7 +463,7 @@ class Watcher:
         The Leader is always exactly 1 (the org's leader is not in the org
         chart — it is the org itself); the rest are counted from the org
         chart's ACTIVE roles (a fired role keeps its roster entry with
-        status=fired but no longer counts)."""
+        status=fired but does not count)."""
         counts = {"Leader": 1, "Head": 0, "Manager": 0, "IC": 0}
         for role in self.roles_by_id.values():
             if role.get("status", "active") != "active":

@@ -1,5 +1,4 @@
-"""Unit tests for `runtime/history.py` — audit trail + archives (
-Definition of Done).
+"""Unit tests for `runtime/history.py` — audit trail + archives.
 
 From any recorded decision, the audit path to its transcripts, mission
 section, and outcome is resolvable; old sessions move to the archives within

@@ -1,5 +1,5 @@
 """Unit tests for `runtime/atomic.py` — the sandbox-resilient write/rename
-helpers (Story 3.3 coverage rebalance).
+helpers.
 
 `atomic_write_json` and `safe_rename` fall back to a direct write / copy+remove
 when the DSH sandbox denies the atomic `os.replace`. The fallback is the whole

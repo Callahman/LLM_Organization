@@ -1,5 +1,4 @@
-"""Dispatch report aggregation (Epic 3.1b — a pure move out of
-``runtime/dispatch_common.py``).
+"""Dispatch report aggregation.
 
 How work propagates **up** the line of command: the bounded upward report
 (a summary + artifact pointers, never the full work), and the defensive

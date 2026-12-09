@@ -128,8 +128,8 @@ def test_full_chain_hires_managers_and_ics(tmp_path, isolated_session_config):
 def test_bau_halt_during_phase4(tmp_path, isolated_session_config):
     # a GLOBAL Safety/Morality halt during the work
     # (Phases 4-6) stops the run before Phase 7 (evaluate) — the halt is
-    # CONSUMED, not just recorded (previously the cycle "still completed":
-    # the halt was set but never consumed).
+    # CONSUMED, not just recorded (the halt must not merely be set — the cycle
+    # must not "still complete").
     backend = StubBackend()
     backend.set_script("leader", _leader_script_full())
     backend.set_script("head_analytics", [
@@ -209,7 +209,7 @@ def test_phase4_crash_leaves_recoverable_checkpoint(tmp_path, monkeypatch):
     config = {
         # Every path this run may write is rooted in tmp_path. Omitting
         # `state_dir` / `mission_path` lets the session fall back to its
-        # repo-root defaults and overwrite real run state (defect D1).
+        # repo-root defaults and overwrite real run state.
         "mission_path": str(tmp_path / "MISSION.md"),
         "state_dir": str(state_dir),
         "org_chart_path": str(state_dir / "org_chart.json"),

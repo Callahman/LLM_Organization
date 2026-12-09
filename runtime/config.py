@@ -1,12 +1,9 @@
-"""Central config loader (D1) — reads the ``.env`` org-tuning knobs with the
+"""Central config loader — reads the ``.env`` org-tuning knobs with the
 correct key mapping and hands them to ``Session``.
 
-Before this, ``run_session.py`` only put ``timeout_seconds`` /
-``ic_timeout_seconds`` in the config dict, so the pipeline silently used
-hardcoded defaults for every other knob (the ``.env`` values were dead). This
-loader maps each ``.env`` key to its ``Session`` config key (with the right
-cast) and warns on unknown/unused ``.env`` keys (so a typo'd knob is visible,
-not silently ignored).
+This loader maps each ``.env`` key to its ``Session`` config key (with the
+right cast) and warns on unknown/unused ``.env`` keys (so a typo'd knob is
+visible, not silently ignored).
 
 The ``LLM_*`` keys (``LLM_BACKEND``, ``LLM_MODEL``, ...) are read directly by
 ``make_backend`` from the environment; this loader only handles the
@@ -59,10 +56,10 @@ ENV_TO_CONFIG: Dict[str, Tuple[str, Any]] = {
     "DIRECT_IC_CAP": ("direct_ic_cap", int),
     "HISTORY_WINDOW_SESSIONS": ("history_window_sessions", int),
     "ARCHIVE_CAP_MB": ("archive_cap_mb", int),
-    # (wire-in): the 4 previously-dropped pod/context knobs are now plumbed
-    # to their consumers (pod size bounds in org/tiers.py::validate_pod, the
-    # context token budget in runtime/context.py::bounded_assembly, and the
-    # role-memory cap in runtime/llm.py::MemoryBackend).
+    # These 4 pod/context knobs are plumbed to their consumers (pod size
+    # bounds in org/tiers.py::validate_pod, the context token budget in
+    # runtime/context.py::bounded_assembly, and the role-memory cap in
+    # runtime/llm.py::MemoryBackend).
     "POD_MIN_ROLES": ("pod_min_roles", int),
     "POD_MAX_ROLES": ("pod_max_roles", int),
     "CONTEXT_BUDGET_TOKENS": ("context_budget_tokens", int),
@@ -71,7 +68,7 @@ ENV_TO_CONFIG: Dict[str, Tuple[str, Any]] = {
     # idle timeout, LLM_IDLE_TIMEOUT_SECONDS, read by make_backend).
     "LLM_TIMEOUT_SECONDS": ("timeout_seconds", float),
     "LLM_IC_TIMEOUT_SECONDS": ("ic_timeout_seconds", float),
-    # D6: the Phase 4/5 iteration cap (was hardcoded 2 in run_session.py).
+    # The Phase 4/5 iteration cap.
     "MAX_ITERATIONS": ("max_iterations", int),
     # the per-session HIGH-reasoning (thinking) budget — max
     # HIGH invokes before the budget forces a lower level.

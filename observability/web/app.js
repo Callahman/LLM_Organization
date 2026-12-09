@@ -100,7 +100,7 @@ function drawLegend(ctx, series, w) {
   }
 }
 
-/* Shared canvas draw helpers (Story 3.1e): the axis frame + y-tick labels that
+/* Shared canvas draw helpers: the axis frame + y-tick labels that
  * drawTimeSeries and drawBars both need. Extracted so the two charts stay in
  * sync and the duplicated boilerplate lives in one place. */
 function drawAxisFrame(ctx, padL, padT, iw, ih) {
@@ -581,7 +581,7 @@ function renderModelStream() {
         const details = document.createElement('details');
         details.className = 'stream-toolcall';
         const summary = document.createElement('summary');
-        // The model name is no longer rendered in the window (all roles share
+        // The model name is not rendered in the window (all roles share
         // the same backbone, so it carries no useful info) — the segment head
         // already identifies the role + reasoning level.
         summary.textContent = '[tool_call]';
@@ -625,9 +625,8 @@ function renderPanel(name, data, renderFn) {
   renderFn();
 }
 
-/* Chart sub-renderers — each draws ONE chart from the snapshot data (the chart
- * drawing was previously inlined in render(); it is now a sub-renderer per
- * panel so each chart is independently memoized). */
+/* Chart sub-renderers — each draws ONE chart from the snapshot data (one
+ * sub-renderer per panel, so each chart is independently memoized). */
 function renderAgentsChart() {
   // item 4: the current active headcount per department as the primary series
   // (the net headcount over time — the final value per department = the

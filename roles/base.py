@@ -155,11 +155,10 @@ PERSONALITIES = (
 def spin_personality(role_id: str) -> str:
     """A stable personality pick from the catalog, keyed on the role id.
 
-    Dynamically-spun roles (managers/ICs in Phase 4) were created without a
-    behavioral bias (``personality`` defaulted to ``""``). Uses a SHA-256
-    digest (not the built-in ``hash``, which is randomized per process) so the
-    same role id always maps to the same personality across runs — a role's
-    persisted memory stays consistent.
+    Dynamically-spun roles (managers/ICs in Phase 4) get a deterministic
+    behavioral bias. Uses a SHA-256 digest (not the built-in ``hash``, which is
+    randomized per process) so the same role id always maps to the same
+    personality across runs — a role's persisted memory stays consistent.
     """
     if not role_id:
         return PERSONALITIES[0]

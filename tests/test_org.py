@@ -1,5 +1,4 @@
-"""Unit tests for `runtime/org.py` — org bootstrap + resourcing
-( Definition of Done).
+"""Unit tests for `runtime/org.py` — org bootstrap + resourcing.
 
 Bootstrapping an org (with a single required governance department) creates the
 right directories/policies; a redundant hire is vetoed by HR; a firing of a

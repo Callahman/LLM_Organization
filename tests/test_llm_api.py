@@ -150,7 +150,7 @@ def test_streaming_request_sends_stream_true(monkeypatch):
 
 
 def test_phase_threaded_to_tool_calls_row(monkeypatch):
-    """A0: the phase (from the call site) is carried to the tool_calls row via
+    """The phase (from the call site) is carried to the tool_calls row via
     the on_call callback (so the dashboard can segment calls by phase); the
     error_type is None on a successful call."""
     _install_fake_httpx(
@@ -426,13 +426,11 @@ def test_low_reasoning_directs_no_thinking(monkeypatch):
     # thinking (the thinking is what eats the generation budget and truncates
     # the submit_output JSON).
     #
-    # This used to assert a `/no_think` marker in the user message. That marker
-    # is inert on Qwen4-35B-A3B (defect D14) — probed against the live server
-    # on 2026-12-07 it was ignored in the user message (appended or prepended)
-    # and in the system message. `chat_template_kwargs.enable_thinking=False`
-    # was verified to work in the repo's real payload shape (tools mode +
-    # stream=True): reasoning_content disappears and the forced submit_output
-    # call still lands.
+    # A `/no_think` marker in the user message is inert on Qwen4-35B-A3B: it is
+    # ignored both in the user message and in the system message.
+    # `chat_template_kwargs.enable_thinking=False` is what suppresses the
+    # thinking in the repo's real payload shape (tools mode + stream=True):
+    # reasoning_content disappears and the forced submit_output call still lands.
     seen = _install_fake_httpx(
         monkeypatch, _tool_reply({"summary": "s", "confidence": 0.9}))
     backend = OpenAIBackend(model="m", base_url="http://x/v1")
@@ -514,7 +512,7 @@ def test_fallback_to_json_content_when_tool_ignored(monkeypatch):
 
 
 def test_non_json_content_recovers_valid_envelope(monkeypatch):
-    # Fix 1: the model answered in pure prose (no tool call, no JSON) — a
+    # The model answered in pure prose (no tool call, no JSON) — a
     # valid envelope is recovered (the prose as the bounded `summary`,
     # confidence 0.0 + an `error` marker) instead of a crash.
     _install_fake_httpx(monkeypatch, _content_reply("I cannot comply."))
@@ -538,7 +536,7 @@ def test_malformed_tool_arguments_raise_visible(monkeypatch):
 
 
 def test_no_tool_call_and_no_content_recovers_empty_envelope(monkeypatch):
-    # Fix 1: no tool call and no content — an empty valid envelope is
+    # No tool call and no content — an empty valid envelope is
     # recovered (empty `summary`, confidence 0.0 + an `error` marker) instead
     # of a crash.
     _install_fake_httpx(monkeypatch, _content_reply(""))
@@ -550,7 +548,7 @@ def test_no_tool_call_and_no_content_recovers_empty_envelope(monkeypatch):
 
 
 def test_prose_recovery_is_reported(monkeypatch):
-    # Fix 3: a prose recovery is recorded in the audit trail as a distinct
+    # A prose recovery is recorded in the audit trail as a distinct
     # `prose_recovered` event (via on_call), with a distinct `error_type`, so
     # the dashboard's errors chart can show the count of prose recoveries per
     # run ("noisier than normal" is measurable).

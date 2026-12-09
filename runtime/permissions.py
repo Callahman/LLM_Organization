@@ -146,8 +146,7 @@ def read_reason(role, path: str) -> tuple:
     """Return ``(allowed, reason)`` for a role's READ of *path*.
 
     This is the read gate (the mirror of `edit_reason` for writes). It
-    enforces the org's read invariants (audit §2.4) — the ones that were
-    previously advisory (documented but not enforced):
+    enforces the org's read invariants:
 
     - CODE_READ: department heads and the leader cannot read any code
                    (work products) — only what is brought up as a bounded

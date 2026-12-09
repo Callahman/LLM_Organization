@@ -1,4 +1,4 @@
-"""Backward-compatible facade (Epic 3.1a). The org-chart **model** lives in
+"""Backward-compatible facade. The org-chart **model** lives in
 `runtime/org_model.py`; the **operations** (bootstrap/hire/fire/replace-leader/
 offloading) live in `runtime/org_ops.py`. New code should import from those
 modules directly; this facade exists so existing `from runtime.org import ...`

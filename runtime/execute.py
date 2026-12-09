@@ -1,8 +1,7 @@
 """Phase 6 (Execute) — the per-IC work + pod triggers + the upward report.
 
-A pure split out of the old monolithic ``runtime/dispatch.dispatch`` (Epic:
-the 8-phase restructure). Phase 6 (Execute) consumes the ``StaffResult`` from
-Phase 5 (Staff) and does, per team:
+Phase 6 (Execute) consumes the ``StaffResult`` from Phase 5 (Staff) and does,
+per team:
 
 - **Manager branch** (the team names a manager): the ICs do the work in their
   team directories (invoked with the bounded POLICY_SUMMARY + the mission

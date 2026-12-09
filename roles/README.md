@@ -59,30 +59,28 @@ How heads, managers, and ICs differ in practice:
 
 ---
 
-## Why `base.py` defaults `output_schema` to `{}` — and why that was a bug
+## Why `base.py` defaults `output_schema` to `{}`
 
-`Role.output_schema` defaults to an empty dict (`base.py:80`). That default is
-**load-bearing for the type system but was a live defect**:
+`Role.output_schema` defaults to an empty dict. That default is **load-bearing
+for the type system but a sharp edge**:
 
 `OpenAIBackend` offers the role's `output_schema` as the forced `submit_output`
 tool. An empty schema means the model is **unconstrained** — it free-forms its
-reply. In Phase 4 that produced a `decomposition` that was sometimes a dict and
-sometimes a string, which crashed the dispatch on
+reply. An unconstrained model can produce a `decomposition` that is sometimes a
+dict and sometimes a string, crashing the dispatch on
 `head_out["decomposition"].get(...)`.
 
-`roles/worker.py` is the fix. `worker_output_schema(architype)` (`:136`) returns
-a real, forced schema per architype, built from a shared envelope
-(`_ENVELOPE`, `:19`: `summary`, `findings`, `recommendation`, `confidence`) plus
-phase-specific properties. The role-creation sites in `runtime/org.py` and the
-dispatch attach it.
+`roles/worker.py` is the guard. `worker_output_schema(architype)` returns a
+real, forced schema per architype, built from a shared envelope (`summary`,
+`findings`, `recommendation`, `confidence`) plus phase-specific properties. The
+role-creation sites in `runtime/org.py` and the dispatch attach it.
 
 **The rule this establishes:** any role that produces structured JSON must have a
-non-empty `output_schema`, or the model cannot submit the fields. `worker.py:38-44`
-records the exact symptom of getting this wrong — *"the policy was silently never
-persisted (the 'says it will do it but doesn't' bug)"* — because a field missing
-from the schema cannot be submitted at all.
+non-empty `output_schema`, or the model cannot submit the fields — a field
+missing from the schema is silently never persisted (the "says it will do it but
+doesn't" symptom).
 
-`HEAD_OUTPUT_SCHEMA` (`:47`) is the worked example: `team_objectives` is
+`HEAD_OUTPUT_SCHEMA` is the worked example: `team_objectives` is
 required, and `policy` / `policy_summary` must be present or the head's
 department POLICY.md is never written.
 
@@ -114,8 +112,7 @@ President / Entrepreneur personality, the only active personality at startup, an
 the only agent that interacts with the user during intake and mission
 codification.
 
-Its **unique powers** (originally `Organization_Outline.md` §2.2, removed in
-`9cc0ac8` — the code is now the authority):
+Its **unique powers**:
 
 1. The only editor of `MISSION.md` — and must seek user permission before every
    edit.

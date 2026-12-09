@@ -80,8 +80,8 @@ from runtime.complexity import (
 )
 from runtime import paths
 
-# The repo root lives in runtime/paths.py (the single source of truth, audit
-# Story 0.1 follow-up). Every default filesystem path below is anchored there
+# The repo root lives in runtime/paths.py (the single source of truth). Every
+# default filesystem path below is anchored there
 # so a caller that forgets to override it can never write to the process's
 # current working directory.
 
@@ -108,10 +108,9 @@ def build_backend(
     history: HistoryStore,
     thinking_budget: ThinkingBudget,
 ) -> LLMBackend:
-    """D5: the backend-wrapping factory — makes the
+    """The backend-wrapping factory — makes the
     ``MemoryBackend(RoutingBackend(TimeoutBackend(raw)))`` chain + the
-    ``on_call``/``on_stream`` observability wiring explicit and testable (it
-    was previously implicit in ``Session.__init__``).
+    ``on_call``/``on_stream`` observability wiring explicit and testable.
 
     Takes the **raw** backend produced by ``runtime/llm_api.py::make_backend``
     and wraps it. Do not confuse the two: ``make_backend`` *selects* a backend
@@ -177,9 +176,9 @@ class Session:
             window_sessions=self.config.get("history_window_sessions", 50),
             archive_cap_mb=self.config.get("archive_cap_mb", 1024),
         )
-        # D5: the backend chain (MemoryBackend(RoutingBackend(TimeoutBackend(
+        # The backend chain (MemoryBackend(RoutingBackend(TimeoutBackend(
         # raw))) + the on_call/on_stream observability wiring) is built by the
-        # build_backend factory (explicit + testable, not implicit here).
+        # build_backend factory (explicit + testable).
         self.thinking_budget = ThinkingBudget(
             max_high=self.config.get("thinking_budget", 10)
         )
@@ -935,8 +934,6 @@ class Session:
                 history=self.history)
             p3_ended = time.time()
             self.org.write_events()
-            # (The leader's Phase-3 department-cap allotment + Pod A was
-            # removed — the headcount is no longer allotted by the leader.)
             # checkpoint after Phase 3 — a crash in Phase 4
             # loses at most the current iteration's hires, not the
             # bootstrapped org.

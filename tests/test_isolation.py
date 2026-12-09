@@ -1,10 +1,8 @@
-"""Test-isolation guards — defect **D1**.
+"""Test-isolation guards.
 
-D1 was a live data-loss defect: running the suite rewrote the repository's
-real generated state (``state/``, ``MISSION.md``, ``pods/transcripts/``,
-``departments/``, ``reports/``, ``history/``), destroying user run data. The
-tracked casualty (``state/mission_draft.md``) was recovered from git; the
-gitignored files had no history and are **unknown and unrecoverable**.
+A test run must never touch the repository's real generated state
+(``state/``, ``MISSION.md``, ``pods/transcripts/``, ``departments/``,
+``reports/``, ``history/``) — writing there destroys user run data.
 
 These tests are the regression guard. They assert that a full pipeline run
 touches nothing outside the test's own tmp dir. If the isolation fixture in

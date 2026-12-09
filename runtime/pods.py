@@ -82,11 +82,11 @@ class Pod:
     # then the initiator returns a result) and is recorded in the transcript /
     # decision artifact. "execution" is the default (the existing A/B/C pods).
     kind: str = "execution"
-    # Fix 2: set to True when the pod **contained** an invoke failure (a
+    # Set to True when the pod **contained** an invoke failure (a
     # member's speak, or the starter's agenda/close, failed and was contained —
     # the pod completed with a safe fallback, not a crash). The failure is
     # contained INSIDE `run_pod` (not propagated), so the caller's try/except
-    # no longer sees it; the caller (e.g. `_allot_team_caps`, `_run_contained_pod`)
+    # does not see it; the caller (e.g. `_allot_team_caps`, `_run_contained_pod`)
     # checks this flag to log the failure visibly (a `pod_failed` /
     # `headcount_pod_failed` org event). `failure_reason` carries the first
     # contained failure's description.
@@ -323,9 +323,8 @@ def _pod_ctx(pod: Pod, kind: str, prior: str = "",
         )
     if prior:
         header_parts.append(POD_CTX_PRIOR_LABEL + prior)
-    # Fix 4: a close-step nudge (the Phase-7 crash happened on the close
-    # invoke, where the model answered in prose instead of calling the tool).
-    # Restate, right at the close, that the ONLY acceptable output is the
+    # A close-step nudge: at the close the model can answer in prose instead
+    # of calling the tool, so restate that the ONLY acceptable output is the
     # submit_output tool call — never a 'Closed: ...' sentence.
     if kind == "close":
         header_parts.append(
@@ -391,7 +390,7 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
     # bumped into a member).
     originator_level, member_level = pod_levels(phase, pod.starter, pod.members)
     # 1. The starter (originator) sets the agenda.
-    # Fix 2: an agenda invoke failure is visible, never fatal (a visible note
+    # An agenda invoke failure is visible, never fatal (a visible note
     # in the transcript + the pod continues with an empty agenda) — the same
     # "a visible note + a safe fallback, never a crash" pattern the codebase
     # uses elsewhere (governance_review_pod, _devils_advocate_verdict).
@@ -402,7 +401,7 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
                              reasoning=originator_level, phase=phase)
     except Exception as e:
         pod.agenda = ""
-        # Fix 2: surface the contained failure to the caller (it is not
+        # Surface the contained failure to the caller (it is not
         # propagated out of run_pod, so the caller checks this flag).
         pod.had_failure = True
         pod.failure_reason = f"agenda invoke failed: {type(e).__name__}: {e}"
@@ -433,7 +432,7 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
             break
         this_round: List[tuple] = []
         for member in pod.members:
-            # Fix 2: a speak invoke failure is visible, never fatal (a visible
+            # A speak invoke failure is visible, never fatal (a visible
             # note in the transcript + the member's turn is skipped with an
             # empty summary, so the round + deadlock detection still proceed).
             try:
@@ -442,7 +441,7 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
                                               budget_tokens=budget_tokens),
                                      reasoning=member_level, phase=phase)
             except Exception as e:
-                # Fix 2: surface the contained failure to the caller (it is not
+                # Surface the contained failure to the caller (it is not
                 # propagated out of run_pod, so the caller checks this flag).
                 # Preserve the first contained failure's description.
                 pod.had_failure = True
@@ -471,7 +470,7 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
 
     # 3. The starter (originator) always closes, producing the decision — at
     # `originator_level` (one level higher than the members).
-    # Fix 2: a close invoke failure is visible, never fatal (a visible note in
+    # A close invoke failure is visible, never fatal (a visible note in
     # the transcript + the pod closes with a low-confidence, empty decision so
     # the (partial) decision can still be carried up the line — the pod
     # terminates instead of taking down the whole session).
@@ -485,7 +484,7 @@ def run_pod(backend: LLMBackend, pod: Pod, max_rounds: Optional[int] = None,
         pod.rationale = f"close failed: {type(e).__name__}: {e}"
         pod.open_items = []
         pod.closed_reason = f"close failed: {type(e).__name__}"
-        # Fix 2: surface the contained failure to the caller (it is not
+        # Surface the contained failure to the caller (it is not
         # propagated out of run_pod, so the caller checks this flag). Preserve
         # the first contained failure's description.
         pod.had_failure = True

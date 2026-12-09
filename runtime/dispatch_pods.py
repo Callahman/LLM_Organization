@@ -1,5 +1,4 @@
-"""Dispatch pod-execution glue (Epic 3.1b — a pure move out of
-``runtime/dispatch_common.py``).
+"""Dispatch pod-execution glue.
 
 The contained pod primitives (a pod that fails must not take down the phase
 it clarifies / is part of: ``safe_form_pod``, ``_run_contained_pod``, and the
@@ -64,8 +63,8 @@ def _run_contained_pod(backend: LLMBackend, org: OrgState, pod: Pod,
             {"pod": pod.id, "kind": pod.kind, "error": str(e)},
         )
     else:
-        # Fix 2: an invoke failure is now contained INSIDE run_pod (not
-        # propagated out of it), so the except branch above no longer sees it.
+        # An invoke failure is contained INSIDE run_pod (not propagated out of
+        # it), so the except branch above does not see it.
         # Log the contained failure here (from the pod's flag) so the
         # containment is visible — a visible org event; the pod's decision stays
         # empty (the phase continues).

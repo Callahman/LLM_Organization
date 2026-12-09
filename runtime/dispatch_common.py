@@ -1,11 +1,9 @@
-"""Backward-compatible facade (Epic 3.1b). The dispatch helpers were split
-into cohesive sibling modules (``dispatch_context.py``,
-``dispatch_reports.py``, ``dispatch_pods.py``, ``dispatch_edits.py``,
-``dispatch_roles.py``, ``dispatch_orchestrate.py``). New code should import
-from those directly; this facade exists so the existing
+"""Backward-compatible facade. The dispatch helpers live in cohesive sibling
+modules (``dispatch_context.py``, ``dispatch_reports.py``, ``dispatch_pods.py``,
+``dispatch_edits.py``, ``dispatch_roles.py``, ``dispatch_orchestrate.py``). New
+code should import from those directly; this facade exists so the existing
 ``from runtime.dispatch_common import ...`` call sites keep working.
 
-The split is a **pure move** — no helper's body, docstring, or logic changed.
 The sibling modules form a DAG (no import cycle):
 
     dispatch_orchestrate  (the prompt-context builders + ``dispatch()``)

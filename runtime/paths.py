@@ -3,13 +3,11 @@
 ``PROJECT_ROOT`` is the repo root (the parent of ``runtime/``). ``anchored()``
 resolves a possibly-relative path against it, so a caller that forgets to pass
 an absolute path still writes into the repo — never into whatever cwd the
-process happens to be in (the defect-D1 class of bug, at the phase-module
-level: audit Story 0.1 follow-up).
+process happens to be in.
 
 Who uses it:
 
-- ``runtime.session`` anchors every default filesystem path through it
-  (its former private ``_anchored`` helper moved here);
+- ``runtime.session`` anchors every default filesystem path through it;
 - the phase modules (``pods``, ``plan``, ``staff``, ``execute``, the
   ``dispatch_*`` siblings, ``org_ops``, ``org_model``, ``history``, ``timing``,
   ``intake``, ``mission``, ``efficiency``, ``llm``) resolve their relative
@@ -24,8 +22,7 @@ in a signature). Absolute paths pass through unchanged, so a caller that
 already anchored (``Session``) is unaffected.
 
 Note: ``runtime/permissions.py:ROOT`` and the ``.env`` lookup in
-``runtime/config.py`` compute the same root inline; they predate this module
-and are left as-is (identical computation, no behavior change).
+``runtime/config.py`` compute the same root inline (identical computation).
 """
 
 import os

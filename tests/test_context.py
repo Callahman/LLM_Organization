@@ -1,5 +1,4 @@
-"""Unit tests for `runtime/context.py` — memory + bounded prompt construction
-( Definition of Done).
+"""Unit tests for `runtime/context.py` — memory + bounded prompt construction.
 
 A 10-round fixture exchange stays within the context budget; truncation drops
 the oldest summaries first and never the agenda; a manager's cross-team pod
