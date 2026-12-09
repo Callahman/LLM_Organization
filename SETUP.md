@@ -314,10 +314,11 @@ LLM_API_KEY=not-needed
 
 Run it with `python run_session.py` (Step 7) — the local KoboldCpp server
 must be up on port 5001. Start it with the owner's `C:\SSD_LLM\QWEN_4.bat`
-(config A: 100K context, all GPU; config B trades some experts to CPU for a
-262K context) **or** with `run_org.bat`, which starts an equivalent server
-(with the `--jinja --jinjatools` tool-call flags) and also opens the
-observability dashboard. **Do not run both** — they bind the same port.
+(config B: 262K context, `--moecpu 12` keeps the MoE weights of the first 12
+layers on CPU; config A is the 100K all-GPU variant) **or** with
+`run_org.bat`, which starts an equivalent config-B server (with the
+`--jinja --jinjatools` tool-call flags) and also opens the observability
+dashboard. **Do not run both** — they bind the same port.
 To point at a different OpenAI-compatible endpoint, edit `LLM_MODEL` /
 `LLM_BASE_URL` / `LLM_API_KEY` in `.env`. Set `LLM_BACKEND=stub` for offline
 runs (no server needed).

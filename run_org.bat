@@ -3,7 +3,7 @@ setlocal
 REM === Adjust these paths for your setup ===
 set KOBOLDCPP_DIR=D:\LLM
 REM Qwen4-35B-A3B (UD-IQ4_XS), a split GGUF: KoboldCpp loads part 1 and finds
-REM part 2 (…-00002-of-00002.gguf) automatically. Matches config A of
+REM part 2 (…-00002-of-00002.gguf) automatically. Matches config B of
 REM C:\SSD_LLM\QWEN_4.bat — the owner's usual launcher. Do NOT run both: they
 REM bind the same port.
 set MODEL_PATH=C:\SSD_LLM\QWEN4_35B\Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
@@ -36,9 +36,10 @@ REM startup look like a silent hang at the wait loop below. No nested quotes
 REM here (the old bug was a nested-quoted start line corrupting cmd's batch
 REM position tracking, breaking "goto waitloop"); none of these paths contain
 REM spaces, so cmd /k with bare arguments is safe.
-REM Flags match QWEN_4.bat config A: --usecuda (not --usecublas), --quantkv
-REM q8_0 (not q4_0), 100K context, all layers on GPU.
-start "KoboldCpp Server" /d %KOBOLDCPP_DIR% cmd /k koboldcpp.exe --model %MODEL_PATH% --usecuda --gpulayers 99 --contextsize 100000 --flashattention --quantkv q8_0 --jinja --jinjatools --port %KOBOLD_PORT%
+REM Flags match QWEN_4.bat config B: --usecuda (not --usecublas), --quantkv
+REM q8_0 (not q4_0), 262K context, --moecpu 12 (MoE weights of the first 12
+REM layers stay on CPU), all other layers on GPU.
+start "KoboldCpp Server" /d %KOBOLDCPP_DIR% cmd /k koboldcpp.exe --model %MODEL_PATH% --usecuda --gpulayers 99 --contextsize 262144 --flashattention --quantkv q8_0 --jinja --jinjatools --port %KOBOLD_PORT% --moecpu 12
 
 echo Waiting for the model to finish loading - this can take a few minutes on
 echo a cold boot, a ~20GB model loading into VRAM...
